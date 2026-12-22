@@ -660,3 +660,27 @@ test("preview sanitizes contested statements, reasons, and quotes before they re
   expect(out.sides[0].evidence[0].quote).toBe(sanitize("<img src=y>"));
   expect(preview.lowConfidenceNote).toBeUndefined();
 });
+
+test("output.file: preview names the file, write puts the doc there; a relative path or per-area layout is rejected by mine", async () => {
+  const repoPath = await tmpRepo();
+  const file = join(await tmpRepo(), "conventions.md");
+  const manager = new StubJobManager();
+  const client = await connectedClient(manager);
+  const mine = (output: object) =>
+    client.callTool({ name: "mine", arguments: { repo: "octo/repo", intent: "x", repoPath, output } });
+
+  expect((await mine({ file: "conventions.md" })).isError).toBe(true);
+  expect((await mine({ file, layout: "per-area" })).isError).toBe(true);
+  expect(manager.startCalls).toHaveLength(0);
+
+  expect((await mine({ file })).isError).toBeFalsy();
+  manager.completeToReady({ draft: mkDraft([]), provenance: mkProvenance([mkRule()]), contested: [] });
+  const preview = JSON.parse(textOf(await client.callTool({ name: "preview", arguments: {} })));
+  expect(preview.targetExists).toBe(false);
+  expect(preview.writePlan).toBe(`will create ${file} with the mined conventions`);
+
+  const res = await client.callTool({ name: "write", arguments: { confirmToken: preview.confirmToken } });
+  expect(res.isError).toBeFalsy();
+  expect(await readFile(file, "utf8")).toContain("Always write tests first");
+  await expect(stat(join(repoPath, "AGENTS.md"))).rejects.toThrow(/ENOENT/);
+});

@@ -104,7 +104,8 @@ export function registerTools(
         const deps = await depsFactory(config, { repoPath, stateDir });
 
         const { jobId, resumed } = manager.start(config, deps);
-        lastMineTarget = { repoPath, target: config.output.target, layout: config.output.layout };
+        const { target, layout, file } = config.output;
+        lastMineTarget = { repoPath, target, layout, file };
         previewState = null; // a fresh job invalidates any preview issued for a prior one
         return jsonContent({ jobId, resumed });
       } catch (err) {
@@ -174,14 +175,14 @@ export function registerTools(
           contested: result.contested,
         };
 
-        // Read-only preview of whether `write` would refuse. `write` always puts
-        // the full doc in .prlore/<target> and only a pointer block in
-        // <target>; only corrupt/lone markers, or an unmarked/corrupt
+        // Read-only preview of whether `write` would refuse. `write` puts the
+        // full doc in .prlore/<target> and only a pointer block in <target>, or
+        // the full doc in output.file when that is set; only corrupt/lone markers, or an unmarked/corrupt
         // `.prlore/<target>`, refuse. writePlan tells the caller in one line
         // what will actually happen.
-        const writePreview = await previewWrite(lastMineTarget.repoPath, lastMineTarget.target);
+        const writePreview = await previewWrite(lastMineTarget.repoPath, lastMineTarget.target, lastMineTarget.file);
         const writePlan = writePreview.wouldRefuse
-          ? `would refuse to write ${lastMineTarget.target}: ${writePreview.reason ?? "corrupt managed-block markers"}`
+          ? `would refuse to write ${lastMineTarget.file ?? lastMineTarget.target}: ${writePreview.reason ?? "corrupt managed-block markers"}`
           : writePlanSummary(writePreview, lastMineTarget.target);
 
         // Contested text is model output derived from PR text and goes straight
@@ -231,7 +232,7 @@ export function registerTools(
     "write",
     {
       description:
-        "Write the previewed draft to disk: the mined doc to .prlore/<target>, and only a pointer block to <target> (appended to existing prose, never rewriting it). Requires the confirmToken from the most recent `preview` call — write never touches disk without one. Contested and low-confidence items are left out unless resolveContested marks them keep; ask the user before keeping one.",
+        "Write the previewed draft to disk: the mined doc to .prlore/<target>, and only a pointer block to <target> (appended to existing prose, never rewriting it). If mine was given output.file, the full doc goes into a marked block in that file instead. Requires the confirmToken from the most recent `preview` call — write never touches disk without one. Contested and low-confidence items are left out unless resolveContested marks them keep; ask the user before keeping one.",
       inputSchema: {
         confirmToken: z.string(),
         resolveContested: z.array(z.object({ id: z.string(), action: z.enum(["keep", "drop"]) })).optional(),
@@ -293,7 +294,7 @@ export function registerTools(
     "1. Repo: which GitHub repo to mine, as `owner/name`.",
     "2. Intent: in their own words, why they want this (free text) — what should the resulting conventions doc help with?",
     "3. Focus areas (optional): specific directories, subsystems, or topics to prioritize. Empty is fine — it means \"everything\".",
-    "4. Output preferences (optional): target file name (default AGENTS.md; prlore writes the mined doc to .prlore/<target> and adds a pointer block to <target>), layout (single file vs. per-area vs. auto), and whether citations should be inline or sidecar-only.",
+    "4. Output preferences (optional): target file name (default AGENTS.md; prlore writes the mined doc to .prlore/<target> and adds a pointer block to <target>) or an absolute output.file path that gets the whole doc instead (for example a personal conventions file outside the repo), layout (single file vs. per-area vs. auto), and whether citations should be inline or sidecar-only.",
     "5. Budget/model preferences (optional): a max USD budget for the run and which model to use, if they care to set either.",
     "",
     "Once you have at least the repo and the intent, call the `mine` tool with everything gathered. Do not fabricate answers for fields the user didn't give you — omit them and let prlore's defaults apply.",

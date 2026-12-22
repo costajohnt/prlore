@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { analyze } from "../analyzer/analyze.js";
 import { realGit, type GitRunner } from "../analyzer/git.js";
+import { isInsideRepo } from "../emitter/emit.js";
 import type { GqlTransport } from "../github/client.js";
 import { configHash } from "../github/config-hash.js";
 import { fetchCorpus } from "../github/fetcher.js";
@@ -96,8 +97,11 @@ function numericCounters(obj: object): Record<string, number> {
 
 // Excludes threaded into the reconciliation probes (grep/pickaxe) so the tool never
 // treats its own output, state dir, or the emit target as evidence of a convention.
-function defaultExcludes(config: MineConfig): string[] {
-  return [...new Set(["AGENTS.md", ".prlore", config.output.target])];
+function defaultExcludes(config: MineConfig, repoPath: string): string[] {
+  const { target, file } = config.output;
+  // Git rejects a pathspec outside the repo, so only an in-repo output file is listed.
+  const inRepoFile = file !== undefined && isInsideRepo(repoPath, file) ? [relative(resolve(repoPath), file)] : [];
+  return [...new Set(["AGENTS.md", ".prlore", target, ...inRepoFile])];
 }
 
 /**
@@ -240,7 +244,7 @@ export class JobManager implements JobManagerApi {
       git,
       now,
       stateDir: deps.stateDir,
-      excludes: defaultExcludes(config),
+      excludes: defaultExcludes(config, deps.repoPath),
     });
     if (this.checkCancel(job)) return;
 
@@ -333,7 +337,7 @@ export class JobManager implements JobManagerApi {
         git,
         now,
         stateDir: deps.stateDir,
-        excludes: defaultExcludes(config),
+        excludes: defaultExcludes(config, deps.repoPath),
         corpus,
       });
     } catch (err) {

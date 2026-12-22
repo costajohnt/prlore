@@ -1,8 +1,9 @@
-import { mkdir, mkdtemp, readdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { emitDraft, EmitRefusedError } from "../src/emitter/emit.js";
+import { previewWrite } from "../src/emitter/mode.js";
 import { ProvenanceSchema, type Provenance, type RuleRecord } from "../src/schemas/provenance.js";
 
 const BEGIN = "<!-- prlore:begin -->";
@@ -575,4 +576,94 @@ test("per-area layout skips an area directory that is a symlink out of the repo"
   expect(result.pathsWritten).toContain(areaPath(repo, "src"));
   expect(result.pathsWritten.some((p) => p.startsWith(join(repo, "lib")))).toBe(false);
   expect(await readdir(outside)).toEqual([]);
+});
+
+// ---- output.file: a path the user picked, inside or outside the repo -------
+
+const emitTo = (repoPath: string, file: string, draft = "mined doc\n") =>
+  emitDraft(draft, mkProvenance(), { repoPath, target: "AGENTS.md", layout: "auto", file });
+
+test("output.file outside the repo: gets the full doc, and no .prlore/AGENTS.md or pointer block is written", async () => {
+  const repoPath = await tmpRepo();
+  const file = join(await tmpRepo(), "new-dir", "conventions.md");
+  const result = await emitTo(repoPath, file);
+
+  expect(await readFile(file, "utf8")).toBe(`${BEGIN}\nmined doc\n${END}\n`);
+  expect(result.pathsWritten).toEqual([
+    file,
+    join(repoPath, ".prlore", ".gitignore"),
+    join(repoPath, ".prlore", "provenance.json"),
+  ]);
+  expect(await readdir(repoPath)).toEqual([".prlore"]);
+  expect((await readdir(join(repoPath, ".prlore"))).sort()).toEqual([".gitignore", "provenance.json"]);
+});
+
+test("output.file merge: appended to existing text, then replaced in place; everything outside the markers byte-identical", async () => {
+  const repoPath = await tmpRepo();
+  const file = join(await tmpRepo(), "conventions.md");
+  const above = "\uFEFF# Mine\r\n\r\nno trailing newline é";
+  await writeFile(file, above);
+
+  await emitTo(repoPath, file, "first\n");
+  expect(await readFile(file, "utf8")).toBe(`${above}\n\n${BEGIN}\nfirst\n${END}\n`);
+
+  const below = "\n\n## Added below\r\n";
+  await writeFile(file, `${above}\n\n${BEGIN}\nfirst\n${END}${below}`);
+  await emitTo(repoPath, file, "second\n");
+  expect(await readFile(file, "utf8")).toBe(`${above}\n\n${BEGIN}\nsecond\n${END}${below}`);
+});
+
+test.each([
+  ["missing end", `mine\n${BEGIN}\nold\nalso mine\n`, "prlore:begin marker has no prlore:end marker"],
+  ["missing begin", `mine\nold\n${END}\nalso mine\n`, "prlore:end marker has no prlore:begin marker"],
+  ["duplicate end", `mine\n${BEGIN}\nold\n${END}\nalso mine\n${END}\n`, "duplicate prlore:end marker"],
+  ["invalid UTF-8", Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]), "not valid UTF-8"],
+])("output.file with %s: preview and write both refuse with the reason, nothing is written", async (_name, original, reason) => {
+  const repoPath = await tmpRepo();
+  const file = join(await tmpRepo(), "conventions.md");
+  await writeFile(file, original);
+
+  const preview = await previewWrite(repoPath, "AGENTS.md", file);
+  expect(preview).toMatchObject({ wouldRefuse: true, reason: expect.stringContaining(reason) });
+  const err = await emitTo(repoPath, file).catch((e: unknown) => e);
+  expect(err).toBeInstanceOf(EmitRefusedError);
+  expect((err as Error).message).toContain(file);
+  expect((err as Error).message).toContain(reason);
+  expect(await readFile(file)).toEqual(Buffer.from(original));
+  expect(await readdir(repoPath)).toEqual([]);
+});
+
+test("output.file that is a directory refuses instead of crashing", async () => {
+  await expect(emitTo(await tmpRepo(), await tmpRepo())).rejects.toThrow(/not a regular file/);
+});
+
+test("output.file symlink outside the repo is written through and stays a link", async () => {
+  const dir = await tmpRepo();
+  await writeFile(join(dir, "real.md"), "mine\n");
+  await symlink(join(dir, "real.md"), join(dir, "link.md"));
+  await emitTo(await tmpRepo(), join(dir, "link.md"));
+
+  expect((await lstat(join(dir, "link.md"))).isSymbolicLink()).toBe(true);
+  expect(await readFile(join(dir, "real.md"), "utf8")).toBe(`mine\n\n${BEGIN}\nmined doc\n${END}\n`);
+});
+
+test("output.file symlink inside the repo is refused, also when the repo is named through another path", async () => {
+  const repoPath = await tmpRepo();
+  const victim = join(await tmpRepo(), "victim.md");
+  await writeFile(victim, "untouched\n");
+  await symlink(victim, join(repoPath, "CONVENTIONS.md"));
+  const alias = join(await tmpRepo(), "alias");
+  await symlink(repoPath, alias);
+
+  await expect(emitTo(repoPath, join(repoPath, "CONVENTIONS.md"))).rejects.toThrow(EmitRefusedError);
+  await expect(emitTo(repoPath, join(alias, "CONVENTIONS.md"))).rejects.toThrow(EmitRefusedError);
+  expect(await readFile(victim, "utf8")).toBe("untouched\n");
+});
+
+test("rewriting an existing file keeps its permission bits", async () => {
+  const file = join(await tmpRepo(), "conventions.md");
+  await writeFile(file, "private\n");
+  await chmod(file, 0o600);
+  await emitTo(await tmpRepo(), file);
+  expect((await stat(file)).mode & 0o777).toBe(0o600);
 });

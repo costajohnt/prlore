@@ -1,6 +1,6 @@
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { sanitize } from "../src/emitter/markers.js";
@@ -755,4 +755,42 @@ test("contested lines on stderr can't fake or overwrite terminal lines with CR/L
   expect(line).toContain("contested: real FAKE prlore: wrote: x y zw — r (left out");
   expect(err()).not.toMatch(/[\r\u2028\u2029\u0085]/);
   expect(err().split("\n").filter((l) => l.startsWith("prlore: wrote"))).toEqual([]);
+});
+
+test("--output-file: relative to the cwd, named in the confirm prompt, and gets the doc instead of AGENTS.md", async () => {
+  const repoPath = await tmpRepo();
+  const file = join(await tmpRepo(), "conventions.md");
+  await writeFile(file, "# Mine\n", "utf8");
+  const manager = new ScriptedJobManager([readyStatus()], { draft: mkDraft([]), provenance: mkProvenance([mkRule()]), contested: [] });
+  const { stdout, stderr } = streams();
+  const confirm = vi.fn(async (_question: string) => true);
+
+  const code = await runMineCli(baseArgv("octo/repo", repoPath, ["--output-file", relative(process.cwd(), file)]), {
+    makeDeps,
+    manager,
+    stdout,
+    stderr,
+    confirm,
+    pollIntervalMs: 0,
+  });
+
+  expect(code).toBe(0);
+  expect(manager.startCalls[0]!.config.output.file).toBe(file);
+  expect(confirm.mock.calls[0]![0]).toBe(`Append a prlore block to ${await realpath(file)}?`);
+  const written = await readFile(file, "utf8");
+  expect(written.startsWith("# Mine\n\n<!-- prlore:begin -->\n")).toBe(true);
+  expect(written).toContain("Always write tests first");
+  await expect(readFile(join(repoPath, "AGENTS.md"), "utf8")).rejects.toThrow(/ENOENT/);
+});
+
+test("--target and --output-file together -> mutual exclusion error, exit 2", async () => {
+  const { stdout, stderr, err } = streams();
+  const code = await runMineCli(["octo/repo", "--target", "X.md", "--output-file", "/tmp/x.md"], {
+    makeDeps,
+    stdout,
+    stderr,
+    confirm: async () => true,
+  });
+  expect(code).toBe(2);
+  expect(err()).toContain("--target and --output-file are mutually exclusive");
 });

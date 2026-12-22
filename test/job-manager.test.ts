@@ -2,6 +2,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
+import { realGit, type GitRunner } from "../src/analyzer/git.js";
 import { JobManager, type JobDeps } from "../src/jobs/manager.js";
 import { BudgetExceededError, type CompleteOptions, type ModelProvider } from "../src/model/provider.js";
 import { MineConfigSchema, type MineConfig } from "../src/schemas/mine-config.js";
@@ -353,4 +354,35 @@ test("resumed is false on a fresh stateDir and true on a second start against th
   const second = manager.start(config, { transport: transport2, provider: provider2, stateDir, repoPath: repo });
   expect(second.resumed).toBe(true);
   await manager.settled();
+});
+
+test("an output.file inside the repo is excluded from code probes; one outside is not passed to git", async () => {
+  const repo = await buildFixtureRepo();
+  const grepArgs = async (file: string): Promise<string> => {
+    const seen: string[] = [];
+    const provider: ModelProvider = {
+      spentUsd: () => 0,
+      async complete<T>({ prompt, schema }: CompleteOptions<T>): Promise<T> {
+        if (!prompt.startsWith(ANALYZE_MARKER)) return routePrompt(prompt, schema);
+        return schema.parse({ ...analyzeResponse, migrationCandidates: [{ from: "oldApi", to: "newApi" }] });
+      },
+    };
+    const git: GitRunner = (args, cwd) => {
+      if (args[0] === "grep") seen.push(args.join(" "));
+      return realGit(args, cwd);
+    };
+    const manager = new JobManager();
+    const { jobId } = manager.start(mkConfig({ output: { file } }), {
+      ...(await freshDeps(repo, fakeTransport(emptyPage))),
+      provider,
+      git,
+    });
+    await manager.settled();
+    expect(manager.status(jobId).state).toBe("ready-for-preview");
+    expect(seen.length).toBeGreaterThan(0);
+    return seen.join("\n");
+  };
+
+  expect(await grepArgs(join(repo, "docs", "mined.md"))).toContain("docs/mined.md");
+  expect(await grepArgs(join(tmpdir(), "mined.md"))).not.toContain("mined.md");
 });

@@ -1,5 +1,5 @@
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { EmitRefusedError, planOutputFile, readIfExists } from "./emit.js";
 import { BEGIN, END, checkMarkers, isMarkerIssue } from "./markers.js";
 
 // Shared, READ-ONLY write preview. emitDraft always writes the mined doc to
@@ -11,7 +11,7 @@ import { BEGIN, END, checkMarkers, isMarkerIssue } from "./markers.js";
 // refusal checks so the preview can't lie about what emitDraft will do.
 
 export interface WritePreview {
-  // Whether the root `<target>` file already exists.
+  // Whether the root `<target>` file (or `file`, when set) already exists.
   targetExists: boolean;
   // True when emitDraft would throw EmitRefusedError for this repo state.
   wouldRefuse: boolean;
@@ -23,18 +23,39 @@ export interface WritePreview {
   // pointer (prose outside the markers untouched) and the doc moves to
   // `.prlore/<target>`.
   migrating: boolean;
+  // Set iff output.file is: what the write does to that file, e.g.
+  // "replace prlore's block in /home/me/conventions.md".
+  fileAction?: string;
 }
 
-async function readIfExists(path: string): Promise<string | null> {
+export async function previewWrite(repoPath: string, target: string, file?: string): Promise<WritePreview> {
   try {
-    return await readFile(path, "utf8");
+    return file === undefined ? await previewRepoWrite(repoPath, target) : await previewFileWrite(repoPath, file);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw err;
+    if (!(err instanceof EmitRefusedError)) throw err;
+    return {
+      targetExists: true,
+      wouldRefuse: true,
+      reason: err.reason,
+      migrating: false,
+      ...(file === undefined ? {} : { fileAction: `write ${file}` }),
+    };
   }
 }
 
-export async function previewWrite(repoPath: string, target: string): Promise<WritePreview> {
+async function previewFileWrite(repoPath: string, file: string): Promise<WritePreview> {
+  const { path } = await planOutputFile(repoPath, file, "");
+  const existing = await readIfExists(path);
+  const fileAction =
+    existing === null
+      ? `create ${path} with the mined conventions`
+      : existing.includes(BEGIN)
+        ? `replace prlore's block in ${path}`
+        : `append a prlore block to ${path}`;
+  return { targetExists: existing !== null, wouldRefuse: false, migrating: false, fileAction };
+}
+
+async function previewRepoWrite(repoPath: string, target: string): Promise<WritePreview> {
   const prloreContent = await readIfExists(join(repoPath, ".prlore", target));
   const rootContent = await readIfExists(join(repoPath, target));
   const targetExists = rootContent !== null;
@@ -62,6 +83,7 @@ export async function previewWrite(repoPath: string, target: string): Promise<Wr
 // The confirm-prompt question. Names BOTH the prlore-owned file and the root
 // file, so the user knows their hand-authored `<target>` only gets a pointer.
 export function confirmWriteQuestion(preview: WritePreview, target: string): string {
+  if (preview.fileAction) return `${preview.fileAction[0]!.toUpperCase()}${preview.fileAction.slice(1)}?`;
   return preview.migrating
     ? `Write .prlore/${target} and replace prlore's block in ${target} with a pointer?`
     : `Write .prlore/${target} and add a pointer block to ${target}?`;
@@ -70,6 +92,7 @@ export function confirmWriteQuestion(preview: WritePreview, target: string): str
 // A one-line, non-interrogative summary of what a write will do, for the MCP
 // `preview` tool output (which is structured data, not a y/N prompt).
 export function writePlanSummary(preview: WritePreview, target: string): string {
+  if (preview.fileAction) return `will ${preview.fileAction}`;
   return preview.migrating
     ? `will write .prlore/${target} and replace prlore's managed block in ${target} with a pointer block`
     : `will write .prlore/${target} and add a pointer block to ${target}`;

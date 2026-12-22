@@ -29,9 +29,11 @@ export interface MarkerIssue {
 export function checkMarkers(content: string): MarkerPositions | MarkerIssue {
   const beginIdx = content.indexOf(BEGIN);
   const endIdx = content.indexOf(END);
-  if (beginIdx === -1 || endIdx === -1) {
+  if (beginIdx === -1 && endIdx === -1) {
     return { reason: "missing prlore:begin/end marker pair" };
   }
+  if (endIdx === -1) return { reason: "prlore:begin marker has no prlore:end marker" };
+  if (beginIdx === -1) return { reason: "prlore:end marker has no prlore:begin marker" };
   if (content.indexOf(BEGIN, beginIdx + BEGIN.length) !== -1) {
     return { reason: "duplicate prlore:begin marker" };
   }

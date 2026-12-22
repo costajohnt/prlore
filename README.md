@@ -53,6 +53,11 @@ usage: prlore mine <owner/repo> [options]
   --target <file>            output file name (default: AGENTS.md); the mined
                              doc goes to .prlore/<file> and <file> gets a
                              short pointer block
+  --output-file <path>       put the full mined doc in this file instead, inside
+                             or outside the repo; existing text is kept and
+                             only prlore's own marked block is replaced
+                             (--target and --output-file are mutually
+                             exclusive)
   --max-rules <n>             cap on rules rendered in full detail; the rest
                              render as compact one-liners in a trailing
                              section (default: 60; must be a positive
@@ -131,6 +136,31 @@ the pointer frames it as suggestions rather than rules. With a non-default
 `--target`, the same applies with that filename substituted throughout
 (`.prlore/<target>`, and the pointer references `.prlore/<target>`).
 
+### Writing to a file you choose
+
+`.prlore/` lives in one checkout, so a `git worktree` of the same repo doesn't
+see it unless you commit it. `--output-file` (MCP: `output.file`, an absolute
+path) writes the full mined doc to any file instead, such as a personal
+conventions file your agents load everywhere:
+
+```bash
+prlore mine octo/repo --output-file ~/.config/agents/conventions.md
+```
+
+- The doc goes between `<!-- prlore:begin -->` and `<!-- prlore:end -->`. A
+  missing file is created, a file without markers gets the block appended, and
+  a re-run replaces only the block. Text outside the markers is never changed.
+- If a marker is missing, duplicated or out of order, or the file isn't valid
+  UTF-8 text, prlore stops with an error and leaves the file as it was.
+- `.prlore/AGENTS.md` and the pointer block in `AGENTS.md` are not written, and
+  ones from an earlier run are left alone. Mining state and `provenance.json`
+  still go to `.prlore/` in the checkout.
+- A file holds one prlore block. Mining a second repo into the same file
+  replaces the first repo's block, so use one file per repo.
+- The doc is always a single file, so `layout: "per-area"` is rejected.
+- A symlink outside the repo is followed and kept. One inside the checkout is
+  refused.
+
 ### As an MCP server
 
 Point an MCP host (Claude Code, Claude Desktop, or any other MCP client) at
@@ -169,7 +199,7 @@ it:
 | `status` | Reports job state, stage, progress counters, and spend so far. Poll it after `mine`. |
 | `cancel` | Requests a graceful stop; the job checkpoints at the next stage boundary so a later `mine` call resumes instead of restarting. |
 | `preview` | Once a job reaches `ready-for-preview`, returns the rendered markdown, any contested and low-confidence rules, summary stats, and a one-time `confirmToken`. |
-| `write` | Writes the previewed draft to `.prlore/AGENTS.md` and a pointer block to `AGENTS.md`. Requires the `confirmToken` from the immediately preceding `preview` call — prlore never writes without one. Accepts `resolveContested` to keep or drop specific contested rules. |
+| `write` | Writes the previewed draft to `.prlore/AGENTS.md` and a pointer block to `AGENTS.md`, or to `output.file` when `mine` was given one. Requires the `confirmToken` from the immediately preceding `preview` call — prlore never writes without one. Accepts `resolveContested` to keep or drop specific contested rules. |
 
 The `interview` MCP prompt is a conversational script for gathering `mine`
 inputs (repo, intent, focus areas, output preferences) instead of asking the
@@ -273,7 +303,8 @@ script-built fixture git repo.
 - **Managed-block emission only.** prlore writes into fenced
   `<!-- prlore:begin -->` / `<!-- prlore:end -->` blocks. It never merges into
   hand-written prose: the mined doc goes to `.prlore/AGENTS.md` and only a small
-  pointer block goes in `AGENTS.md` (see "Where the output goes"), and a target
+  pointer block goes in `AGENTS.md` (see "Where the output goes"), unless
+  `--output-file` names a file for the whole block, and a target
   whose managed block is damaged (a corrupt/reversed pair or a lone stray
   marker) is refused rather than guessed at.
 - **No incremental UI.** There's no diff view, no partial-accept-per-rule flow
