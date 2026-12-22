@@ -16,6 +16,7 @@ import {
 import { atomicWriteFile } from "../state/atomic.js";
 import { loadCheckpoint, saveCheckpoint } from "../state/checkpoint.js";
 import { isActionable } from "./actionable.js";
+import { maintainerEvidence } from "./authority.js";
 import { clusterCandidates, MAX_CLUSTER_LEVELS } from "./cluster.js";
 import { dedupeAcrossBuckets } from "./dedupe.js";
 import { readHumanText, statedIn } from "./existing.js";
@@ -213,18 +214,21 @@ export async function synthesize(
     // v0.3 Task 1): synthetic code-only rules (mergeCodeOnlyPatterns — no PR evidence
     // at all) are exempt, since they're probe-verified against the codebase, not
     // gossip from a single PR thread.
-    if (rule.syntheticScore === undefined && failsRecurrenceFloor(rule.evidence)) {
+    // A code-only rule that merged with a maintainer's carries the maintainer rule's
+    // statement (dedupe.ts), so it is checked like any other.
+    const fromCode = rule.syntheticScore !== undefined && maintainerEvidence(rule.evidence).length === 0;
+    if (!fromCode && failsRecurrenceFloor(rule.evidence)) {
       dropped.push({ ...record, droppedReason: "recurrence-floor" });
       continue;
     }
     // Synthetic code-only rules are exempt here too: they describe a pattern found in the code.
-    if (rule.syntheticScore === undefined && !isActionable(rule.statement)) {
+    if (!fromCode && !isActionable(rule.statement)) {
       dropped.push({ ...record, droppedReason: "not-actionable" });
       continue;
     }
     if (record.score < INCLUDE_THRESHOLD) dropped.push(record);
     else if (alreadyStated(rule.statement)) dropped.push({ ...record, droppedReason: "in-target-file" });
-    else if (rule.syntheticScore === undefined && isLowConfidence(rule.statement, rule.evidence)) {
+    else if (!fromCode && isLowConfidence(rule.statement, rule.evidence)) {
       contested.push(lowConfidenceItem(rule));
     } else {
       rules.push(record);

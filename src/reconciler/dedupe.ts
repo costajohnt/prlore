@@ -84,13 +84,17 @@ function mergeEvidence(members: ReconciledRule[]): EvidenceRecord[] {
 // "merge keeps highest-score member", but this pass runs BEFORE scoring (scoreRule
 // needs the merged evidence as an input, so scoring after merge is correct and
 // scoring the pass itself would be circular). Deterministic proxy used instead: most
-// evidence entries, then most distinct PRs, then lowest id.
-// Maintainer evidence goes first, so outsiders can't replace a maintainer's wording by
-// repeating their own version of the rule.
+// maintainer evidence, then a code-only rule, then most evidence entries, then most
+// distinct PRs, then lowest id. The first two mean outsiders can't replace the wording or
+// verdict of a maintainer's rule, or of one found in the code, by repeating their own
+// version: the merged rule keeps the maintainer evidence and syntheticScore that put it
+// ahead of outsider-only rules (rankOf in score.ts), so its text must come from there too.
 function pickKeptMember(members: ReconciledRule[]): ReconciledRule {
   return [...members].sort((a, b) => {
     const byMaintainers = maintainerEvidence(b.evidence).length - maintainerEvidence(a.evidence).length;
     if (byMaintainers !== 0) return byMaintainers;
+    const byCode = Number(b.syntheticScore !== undefined) - Number(a.syntheticScore !== undefined);
+    if (byCode !== 0) return byCode;
     if (b.evidence.length !== a.evidence.length) return b.evidence.length - a.evidence.length;
     const prsA = new Set(a.evidence.map((e) => e.pr)).size;
     const prsB = new Set(b.evidence.map((e) => e.pr)).size;
@@ -178,8 +182,7 @@ export async function dedupeAcrossBuckets(
     const evidence = mergeEvidence([kept, ...others]);
     // Fix (cross-task seam: dedup x recurrence floor x synthetic rules): a synthetic
     // code-only member (mergeCodeOnlyPatterns, no PR evidence, probe-verified) can
-    // lose pickKeptMember to a PR-evidenced member every time (evidence count is the
-    // primary sort key, and a synthetic member always has zero). The `...kept` spread
+    // lose pickKeptMember to a member with maintainer evidence. The `...kept` spread
     // below only carries the KEPT member's own syntheticScore, so a losing synthetic
     // member's probe signal used to vanish outright — dropping both the recurrence-
     // floor exemption (synthesize.ts checks `rule.syntheticScore === undefined`) and

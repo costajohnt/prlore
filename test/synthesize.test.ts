@@ -803,13 +803,8 @@ test("Task 3: same norm filed under two different categories merges into one rul
 // Reviewer's exact repro: a synthetic code-only rule (mergeCodeOnlyPatterns, no PR
 // evidence, recurrence-floor-EXEMPT) states the same norm as a single-PR CONTRIBUTOR
 // rule (weak: 1 distinct PR, no maintainer evidence -> recurrence-floor-FAILING on
-// its own). pickKeptMember always picks the PR-evidenced side (1 evidence entry beats
-// the synthetic's 0), and the old `...kept` spread silently dropped syntheticScore —
-// so the merged rule lost its floor exemption and its probe-verified score, and was
-// wrongly dropped as "recurrence-floor" even though both halves rendered fine on
-// their own pre-merge. Fix: syntheticScore carries forward onto the merged record
-// (max across all merged members) regardless of which member pickKeptMember keeps,
-// and toRuleRecord scores the merged record as max(syntheticScore, scoreRule(...)).
+// its own). The merged rule must keep its floor exemption and probe-verified score, and,
+// since only an outsider stated the PR side, the code rule's own wording.
 
 const SYNTH_MERGE_PATTERN_STATEMENT = "Gate TTY-only output behind an isatty check";
 const SYNTH_MERGE_PR_STATEMENT = "Don't print ANSI codes unless attached to a terminal";
@@ -848,7 +843,7 @@ test("Fix: a merge between a synthetic code-only rule and a weak single-PR rule 
     spentUsd: () => 0,
     async complete<T>({ prompt }: CompleteOptions<T>): Promise<T> {
       if (prompt.startsWith("intent:")) {
-        return { title: "T", overview: "", perArea: false, sections: [{ heading: "All", ruleIds: ["0"] }] } as T;
+        return { title: "T", overview: "", perArea: false, sections: [{ heading: "All", ruleIds: ["code-0"] }] } as T;
       }
       if (prompt.startsWith("meta:")) {
         return { proposals: [{ clusterId: 0, proposedVerdict: "corroborated" }] } as T;
@@ -874,8 +869,8 @@ test("Fix: a merge between a synthetic code-only rule and a weak single-PR rule 
   expect(provenance.rules).toHaveLength(1);
 
   const kept = provenance.rules[0]!;
-  expect(kept.id).toBe("0"); // pickKeptMember: PR side (1 evidence) beats synthetic (0 evidence)
-  expect(kept.mergedFrom).toEqual(["code-0"]);
+  expect(kept.id).toBe("code-0"); // pickKeptMember: code beats an outsider-only PR side
+  expect(kept.mergedFrom).toEqual(["0"]);
   expect(kept.droppedReason).toBeUndefined();
 
   // Score reflects max(syntheticScore=0.5, scoreRule(evidence, verdict, now, generality)).
@@ -885,8 +880,36 @@ test("Fix: a merge between a synthetic code-only rule and a weak single-PR rule 
   // carries a live PR-evidence path that COULD have won had it been stronger.
   expect(kept.score).toBeCloseTo(0.5, 4);
 
-  expect(draft).toContain(sanitize(SYNTH_MERGE_PR_STATEMENT)); // kept member's own statement renders
-  expect(draft).not.toContain(sanitize(SYNTH_MERGE_PATTERN_STATEMENT)); // absorbed synthetic's statement does not
+  expect(draft).toContain(sanitize(SYNTH_MERGE_PATTERN_STATEMENT)); // kept member's own statement renders
+  expect(draft).not.toContain(sanitize(SYNTH_MERGE_PR_STATEMENT)); // the outsider's wording does not
+});
+
+test("merging with a code-only rule doesn't skip the low-confidence check for a statement tied to an unrelated maintainer quote", async () => {
+  const quote = "Thanks for the patch, closing this one";
+  const candidates: CandidateLearning[] = [{
+    statement: SYNTH_MERGE_PR_STATEMENT,
+    category: "process",
+    polarity: "prescriptive",
+    scope: [],
+    evidence: [{ pr: 30, author: "owner1", association: "OWNER", quote, createdAt: "2026-06-20T00:00:00Z" }],
+  }];
+  const pattern = { statement: SYNTH_MERGE_PATTERN_STATEMENT, scope: [], exemplars: [], confidence: 0.5 };
+  const provider: ModelProvider = {
+    spentUsd: () => 0,
+    async complete<T>({ prompt }: CompleteOptions<T>): Promise<T> {
+      if (prompt.startsWith("dedupe:")) return { mergeSets: [{ ids: [0, "code-0"] }] } as T;
+      throw new Error("falls back deterministically");
+    },
+  };
+
+  const { provenance, contested } = await synthesize(baseConfig, { ...patterns, patterns: [pattern] }, candidates, [mkPr(30, quote)], {
+    provider,
+    repoPath: await buildFixtureRepo(),
+    now,
+  });
+
+  expect(provenance.rules).toEqual([]);
+  expect(contested.map((c) => [c.statement, c.lowConfidence])).toEqual([[SYNTH_MERGE_PR_STATEMENT, true]]);
 });
 
 // ---- maxRules: the tail lives only in the provenance sidecar (issue #29) -----
