@@ -70,13 +70,16 @@ function buildPrompt(clusters: Cluster[], patterns: PatternsModel): string {
   return [metaLine, ...areaLines, ...patternLines, ...migrationLines, "", untrustedFence()(clusterLines.join("\n"))].join("\n");
 }
 
+function citesMaintainer(rule: ReconciledRule): boolean {
+  return rule.evidence.some((e) => e.verified && HIGH_AUTHORITY.has(e.association));
+}
+
 // Marks the losing side of a conflict as fading, which usually drops it. A rule whose
 // maintainer quote doesn't support its wording ("no, Next needs this here") is left alone
 // instead: it may be a real rule, and the low-confidence check will list it for a human.
 function demote(rule: ReconciledRule): void {
   if (rule.verdict === "contested") return;
-  const citesMaintainer = rule.evidence.some((e) => e.verified && HIGH_AUTHORITY.has(e.association));
-  if (citesMaintainer && maintainerEvidence(rule).length === 0) return;
+  if (citesMaintainer(rule) && maintainerEvidence(rule).length === 0) return;
   rule.verdict = "trending-away";
 }
 
@@ -208,7 +211,9 @@ export async function reconcileClusters(
     // resolved by the score comparison — corroborationOf(contested)=0 would make
     // it lose every pairing. Instead the conflict drags the other side in too,
     // and the already-contested side keeps its existing contestedReason.
-    if (ruleA.verdict === "contested" || ruleB.verdict === "contested") {
+    // Same when only one side cites a maintainer, in a quote that doesn't support it (one
+    // that does has won above): a human decides, not the number of outsiders.
+    if (ruleA.verdict === "contested" || ruleB.verdict === "contested" || citesMaintainer(ruleA) !== citesMaintainer(ruleB)) {
       if (ruleA.verdict !== "contested") {
         ruleA.verdict = "contested";
         ruleA.contestedReason = "conflicting guidance";

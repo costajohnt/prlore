@@ -234,7 +234,7 @@ test("conflict pair: both sides with strong recent OWNER evidence both become co
 });
 
 test("conflict pair: the weakly-evidenced side is demoted to trending-away, the strong side keeps its verdict", async () => {
-  const c0 = mkCluster(0, "use tabs", { evidence: [ev({ pr: 1 })] }); // strong: OWNER, verified
+  const c0 = mkCluster(0, "use tabs", { evidence: [ev({ pr: 1, quote: "please use tabs" })] }); // strong: OWNER, verified, says so
   const c1 = mkCluster(1, "use spaces", {
     evidence: [ev({ pr: 2, verified: false })], // weak: unverified -> drive-by authority
   });

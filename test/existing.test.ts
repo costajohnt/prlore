@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
+import { finalizeDraft } from "../src/emitter/finalize.js";
 import { sanitize } from "../src/emitter/markers.js";
 import type { CompleteOptions, ModelProvider } from "../src/model/provider.js";
 import { readHumanText, statedIn } from "../src/reconciler/existing.js";
@@ -231,16 +232,11 @@ test("a maintainer rule the plan model leaves out still gets a free slot in the 
   expect(provenance.rules.every((r) => r.score < 0.5)).toBe(true);
 });
 
-test.each([
-  ["whose quote only points at the code", "Keep default exports for route modules", "no, Next needs this here", "Use named exports in page files", "OWNER", 1],
-  ["with no content words, quoted exactly, against outsiders", "Never use `any`", "Never use `any`", "Use any freely in handlers", "CONTRIBUTOR", 2],
-] as const)("a maintainer rule %s is listed as contested when it loses a conflict, not dropped", async (_name, rule, quote, opposite, association, count) => {
-  // The maintainer's comment is old, so it scores below the fresh ones on the other side.
-  const { candidates, prs } = corpus([
-    { statement: opposite, by: ["bob", "cat"].slice(0, count), association },
-    { statement: rule, by: ["ann"] },
-  ]);
+/** Two conflicting rules, each stated in its own PRs; `quote` is what the last one cites. */
+async function runConflict(first: Entry, second: Entry, quote: string) {
+  const { candidates, prs } = corpus([first, second]);
   const last = prs.at(-1)!;
+  // Old, so on score alone the second rule loses.
   last.comments[0] = { ...last.comments[0]!, body: quote, createdAt: "2025-10-01T00:00:00Z" };
   candidates[1]!.evidence[0]!.quote = quote;
   const provider: ModelProvider = {
@@ -252,27 +248,51 @@ test.each([
       if (prompt.startsWith("intent:") || prompt.startsWith("dedupe:")) throw new Error("falls back deterministically");
       return {
         groups: [
-          { memberIndexes: [0], canonicalStatement: opposite, conflictsWithGroup: 1, generality: "repo-wide" },
-          { memberIndexes: [1], canonicalStatement: rule, generality: "repo-wide" },
+          { memberIndexes: [0], canonicalStatement: first.statement, conflictsWithGroup: 1, generality: "repo-wide" },
+          { memberIndexes: [1], canonicalStatement: second.statement, generality: "repo-wide" },
         ],
       } as T;
     },
   };
-
-  const { provenance, contested } = await synthesize(
+  return synthesize(
     MineConfigSchema.parse({ repo: "acme/widgets", intent: "x" }),
     { areas: [], patterns: [], migrations: [], meta: { languages: [], frameworks: [], tooling: [] } },
     candidates,
     prs,
     { provider, repoPath: await tmp(), now: () => Date.parse("2026-07-01T00:00:00Z") },
   );
+}
 
-  expect(provenance.rules.map((r) => r.statement)).toEqual([opposite]);
-  expect(contested.map((c) => [c.statement, c.lowConfidence])).toEqual([[rule, true]]);
+test("a maintainer rule whose quote only points at the code is listed as contested when it loses to another maintainer's, not dropped", async () => {
+  const winner = "Use named exports in page files";
+  const loser = "Keep default exports for route modules";
+
+  const { provenance, contested } = await runConflict(
+    { statement: winner, by: ["bob"] },
+    { statement: loser, by: ["ann"] },
+    "no, Next needs this here",
+  );
+
+  expect(provenance.rules.map((r) => r.statement)).toEqual([winner]);
+  expect(contested.map((c) => [c.statement, c.lowConfidence])).toEqual([[loser, true]]);
   expect(provenance.dropped).toEqual([]);
 });
 
-test("the same rule without code ticks names nothing concrete, so it is listed as not actionable", async () => {
+test("a maintainer's rule made only of common words and the outsiders' opposite are both listed as contested, and neither is written", async () => {
+  const { draft, provenance, contested } = await runConflict(
+    { statement: "Use any freely in handlers", by: ["u1", "u2"], association: "CONTRIBUTOR" },
+    { statement: "Never use any", by: ["ann"] },
+    "Never use any",
+  );
+
+  expect(provenance.rules).toEqual([]);
+  expect(provenance.dropped).toEqual([]);
+  expect(contested).toHaveLength(1); // one item per disagreement, both sides in it
+  expect(contested[0]!.sides.map((s) => s.statement).sort()).toEqual(["Never use any", "Use any freely in handlers"]);
+  expect(finalizeDraft(draft, [])).not.toContain("any freely");
+});
+
+test("a rule made only of common words, with nothing against it, names nothing concrete and is listed as not actionable", async () => {
   const { provenance } = await run(await tmp(), [{ statement: "Never use any", by: ["ann"] }]);
 
   expect(provenance.dropped.map((r) => [r.statement, r.droppedReason])).toEqual([["Never use any", "not-actionable"]]);
