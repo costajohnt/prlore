@@ -304,7 +304,7 @@ test("conflict pair: a rule that cites an unrelated maintainer quote can't conte
 });
 
 test("conflict pair: a maintainer rule with no content words beats two outsiders stating the opposite", async () => {
-  const real = mkCluster(0, "Never use any", { evidence: [ev({ quote: "please, never use `any`!", createdAt: "2025-01-15T00:00:00Z" })] });
+  const real = mkCluster(0, "Never use any", { evidence: [ev({ quote: "Never use `any`!", createdAt: "2025-01-15T00:00:00Z" })] });
   const crowd = mkCluster(1, "Use any freely", {
     evidence: [2, 3].map((pr) => ev({ pr, author: `u${pr}`, association: "CONTRIBUTOR", quote: "use any freely" })),
   });

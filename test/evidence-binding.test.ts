@@ -125,12 +125,15 @@ test("a rule bound to an unrelated maintainer quote is held as low-confidence, r
 });
 
 test.each([
-  ["Never use any", "please never use `any`, thanks", 1],
-  ["Use Go.", "Use Go for this", 1],
-  ["Use `??`, not `||`", "use ??, not || here", 1],
-  ["Use Go", "use google for this", 0],
-  ["Never use any", "use any", 0],
+  ["Never use any", "Never use any.", 1],
+  ["Never use any", "Thanks for this. Never use `any`! It hides bugs.", 1],
+  ["Use Go.", "One more thing\nuse Go", 1],
+  ["Use `??`, not `||`", "Use ??, not ||", 1],
+  ["Use any", "please never use any", 0],
+  ["Use Go", "don't use Go here", 0],
+  ["Use Go", "use Go?", 0],
+  ["Use Go", "use google", 0],
   ["Use `??`, not `||`", "use ||, not ??", 0],
-])("a statement without content words needs a word-for-word quote: %s / %s", (statement, quote, expected) => {
+])("a statement without content words needs a quoted sentence that equals it: %s / %s", (statement, quote, expected) => {
   expect(lexicalOverlap(statement, quote)).toBe(expected);
 });
