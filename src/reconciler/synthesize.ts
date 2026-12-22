@@ -15,6 +15,7 @@ import {
 } from "../schemas/provenance.js";
 import { atomicWriteFile } from "../state/atomic.js";
 import { loadCheckpoint, saveCheckpoint } from "../state/checkpoint.js";
+import { isActionable } from "./actionable.js";
 import { clusterCandidates, MAX_CLUSTER_LEVELS } from "./cluster.js";
 import { dedupeAcrossBuckets } from "./dedupe.js";
 import { mergeCodeOnlyPatterns, reconcileClusters, type ReconciledRule } from "./reconcile.js";
@@ -204,6 +205,11 @@ export async function synthesize(
     // gossip from a single PR thread.
     if (rule.syntheticScore === undefined && failsRecurrenceFloor(rule.evidence)) {
       dropped.push({ ...record, droppedReason: "recurrence-floor" });
+      continue;
+    }
+    // Synthetic code-only rules are exempt here too: they describe a pattern found in the code.
+    if (rule.syntheticScore === undefined && !isActionable(rule.statement)) {
+      dropped.push({ ...record, droppedReason: "not-actionable" });
       continue;
     }
     if (record.score < INCLUDE_THRESHOLD) dropped.push(record);

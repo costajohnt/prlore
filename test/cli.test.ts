@@ -735,6 +735,32 @@ test("job warnings are printed to stderr; a reconcile fallback fails the run (ex
   expect(confirmed).toBe(false);
 });
 
+test("statements dropped as not actionable are listed on stderr; other drops are only counted", async () => {
+  const repoPath = await tmpRepo();
+  const provenance: Provenance = {
+    ...mkProvenance([mkRule()]),
+    dropped: [
+      mkRule({ id: "2", statement: "Copilot comments are\nworth a look.", droppedReason: "not-actionable" }),
+      mkRule({ id: "3", statement: "Low scoring rule" }),
+    ],
+  };
+  const manager = new ScriptedJobManager([readyStatus()], { draft: mkDraft([]), provenance, contested: [] });
+  const { stdout, stderr, err } = streams();
+
+  await runMineCli(baseArgv("octo/repo", repoPath, ["--dry-run"]), {
+    makeDeps,
+    manager,
+    stdout,
+    stderr,
+    confirm: async () => false,
+    pollIntervalMs: 0,
+  });
+
+  expect(err()).toContain("dropped (not actionable): Copilot comments are worth a look.\n");
+  expect(err()).not.toContain("Low scoring rule");
+  expect(err()).toContain("1 rules, 2 dropped");
+});
+
 test("contested lines on stderr have terminal control and bidi characters stripped", async () => {
   const repoPath = await tmpRepo();
   const item = mkContested({ id: "z", statement: "a\u001b]8;;https://example.invalid\u0007b\u202ec", reason: "r\u001b[31m" });

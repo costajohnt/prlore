@@ -148,7 +148,7 @@ export function registerTools(
     "preview",
     {
       description:
-        "Preview the draft a completed mining job produced. Requires the job to be ready-for-preview. Issues a confirmToken that `write` must echo back — the only way to actually write files. `contested` lists rules that need a human keep/drop call, including low-confidence rules (lowConfidence: true) whose statement is poorly supported by the reviewer quote it cites.",
+        "Preview the draft a completed mining job produced. Requires the job to be ready-for-preview. Issues a confirmToken that `write` must echo back — the only way to actually write files. `contested` lists rules that need a human keep/drop call, including low-confidence rules (lowConfidence: true) whose statement is poorly supported by the reviewer quote it cites. `notActionable` lists statements dropped as praise, questions, or advice that names nothing concrete.",
       inputSchema: { jobId: z.string().optional() },
     },
     async ({ jobId }) => {
@@ -198,9 +198,14 @@ export function registerTools(
         }));
         const lowConfidenceCount = contested.filter((c) => c.lowConfidence).length;
 
+        const notActionable = result.provenance.dropped
+          .filter((r) => r.droppedReason === "not-actionable")
+          .map((r) => ({ id: r.id, statement: sanitize(r.statement) }));
+
         return jsonContent({
           markdown: result.draft,
           contested,
+          notActionable,
           ...(lowConfidenceCount > 0
             ? {
                 lowConfidenceNote:

@@ -40,10 +40,10 @@ export const RuleRecordSchema = z.object({
   lastCorroborated: z.string().nullable(),
   // Additive, optional (0.2.x sidecars stay parseable): why a record landed in
   // provenance.dropped rather than the rendered doc. Only ever set on dropped
-  // records; "rules" entries never carry it. Currently only "recurrence-floor"
-  // (v0.3 Task 1) populates it — score-threshold drops stay reason-less for now,
+  // records; "rules" entries never carry it. "recurrence-floor" (v0.3 Task 1) and
+  // "not-actionable" (issue #29) populate it — score-threshold drops stay reason-less for now,
   // left open for a future task to tag without another schema change.
-  droppedReason: z.enum(["recurrence-floor"]).optional(),
+  droppedReason: z.enum(["recurrence-floor", "not-actionable"]).optional(),
   // Additive, optional (v0.3 Task 2): the generality tag the cluster call assigned
   // this rule's group, carried through to provenance for auditability. Absent on
   // old sidecars, synthetic code-only rules, and any cluster the model (or a
