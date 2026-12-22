@@ -314,6 +314,11 @@ export async function runMineCli(argv: string[], deps: CliDeps): Promise<number>
     );
   }
 
+  for (const rule of result.provenance.dropped) {
+    if (rule.droppedReason !== "not-actionable") continue;
+    deps.stderr.write(`dropped (not actionable): ${stripControls(rule.statement)}\n`);
+  }
+
   deps.stderr.write(
     `prlore: ${result.provenance.rules.length} rules, ${result.provenance.dropped.length} dropped, ` +
       `${result.contested.length} contested, spent $${(status.tokensSpentUsd ?? 0).toFixed(2)}\n`,

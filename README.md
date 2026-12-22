@@ -359,6 +359,16 @@ script-built fixture git repo.
   Synthetic code-only rules (derived purely from codebase patterns, with no
   PR evidence) are exempt. Nothing is silently discarded: floored rules stay
   in the provenance sidecar with their reason, just not in the rendered doc.
+- **Actionability filter (always on, not configurable).** Praise and chatter
+  ("Copilot comments are worth a look."), questions, bare topics ("Jira ticket
+  key analysis."), and advice that names nothing concrete ("be cautious when
+  modifying critical parts of the system.") are moved to `provenance.dropped`
+  with `droppedReason: "not-actionable"`, even with maintainer evidence. The
+  preview lists each one (`dropped (not actionable):` on CLI stderr,
+  `notActionable` in the MCP `preview`); to keep one, add it to your own
+  conventions by hand. It is an English word-list check that keeps anything it
+  isn't sure about, so some vague rules still get through. Synthetic code-only
+  rules are exempt.
 - **Auto layout also triggers on draft size in bytes, not just line count.**
   `layout: "auto"` switches from a single file to per-area files once the
   draft exceeds 400 lines OR 24,000 bytes (~6k tokens), whichever trips

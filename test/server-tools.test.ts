@@ -639,6 +639,22 @@ test("mine refuses a stateDir outside repoPath (audit 2026-11-07 H1)", async () 
   expect(manager.startCalls).toHaveLength(0);
 });
 
+test("preview lists statements dropped as not actionable, sanitized", async () => {
+  const manager = new StubJobManager();
+  const client = await connectedClient(manager);
+  await client.callTool({ name: "mine", arguments: { repo: "octo/repo", intent: "x", repoPath: await tmpRepo() } });
+  const statement = "Copilot <b>comments</b> are worth a look.";
+  const provenance: Provenance = {
+    ...mkProvenance([mkRule()]),
+    dropped: [mkRule({ id: "2", statement, droppedReason: "not-actionable" }), mkRule({ id: "3", statement: "Low scoring rule" })],
+  };
+  manager.completeToReady({ draft: mkDraft([]), provenance, contested: [] });
+
+  const preview = JSON.parse(textOf(await client.callTool({ name: "preview", arguments: {} })));
+  expect(preview.notActionable).toEqual([{ id: "2", statement: sanitize(statement) }]);
+  expect(preview.stats.droppedCount).toBe(2);
+});
+
 test("preview sanitizes contested statements, reasons, and quotes before they reach the host agent", async () => {
   const repoPath = await tmpRepo();
   const manager = new StubJobManager();
