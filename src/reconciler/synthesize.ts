@@ -18,9 +18,10 @@ import { loadCheckpoint, saveCheckpoint } from "../state/checkpoint.js";
 import { isActionable } from "./actionable.js";
 import { clusterCandidates, MAX_CLUSTER_LEVELS } from "./cluster.js";
 import { dedupeAcrossBuckets } from "./dedupe.js";
+import { readHumanText, statedIn } from "./existing.js";
 import { mergeCodeOnlyPatterns, reconcileClusters, type ReconciledRule } from "./reconcile.js";
 import { renderDraft } from "./render.js";
-import { authorityOf, failsRecurrenceFloor, INCLUDE_THRESHOLD, recurrenceOf, scoreRule } from "./score.js";
+import { authorityOf, failsRecurrenceFloor, INCLUDE_THRESHOLD, rankOf, recurrenceOf, scoreRule } from "./score.js";
 import { planDoc } from "./select.js";
 import { isLowConfidence, LOW_CONFIDENCE_OVERLAP, verifyEvidence } from "./verify-evidence.js";
 
@@ -177,6 +178,14 @@ export async function synthesize(
   const { rules: deduped, warning: dedupeWarning } = await dedupeAcrossBuckets(merged, provider);
   if (dedupeWarning) warnings.push(dedupeWarning);
 
+  let humanText = "";
+  try {
+    humanText = await readHumanText(repoPath, config.output.target, config.output.file);
+  } catch (err) {
+    warnings.push(`rules were not checked against the target file: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const alreadyStated = statedIn(humanText);
+
   // Three-way disjoint split: contested first (its corroboration weight is 0, so it
   // would otherwise always land in `dropped`), then the score threshold.
   const contested: ContestedItem[] = [];
@@ -213,54 +222,28 @@ export async function synthesize(
       continue;
     }
     if (record.score < INCLUDE_THRESHOLD) dropped.push(record);
+    else if (alreadyStated(rule.statement)) dropped.push({ ...record, droppedReason: "in-target-file" });
     else if (rule.syntheticScore === undefined && isLowConfidence(rule.statement, rule.evidence)) {
       contested.push(lowConfidenceItem(rule));
     } else rules.push(record);
   }
-  rules.sort((a, b) => b.score - a.score);
+  rules.sort((a, b) => rankOf(b) - rankOf(a));
 
-  // v0.3 Task 4: tiered rendering. `rules` is already score-desc sorted, so the
-  // top output.maxRules is a plain index slice — a structural partition, not a
-  // filter, which is what keeps "a rule is either in a section or the tail,
-  // never both" true by construction rather than by a runtime check. planDoc
-  // (and therefore every planned section) only ever sees the full-tier slice:
-  // feeding it every rule and demoting the overflow afterward would let a
-  // section legitimately reference a rule this pass then wants in the compact
-  // tail, so the cut has to happen BEFORE planning, not after. The tail bypasses
-  // planning entirely and renders as compact one-liners (see render.ts).
-  const maxRules = config.output.maxRules;
-  const tiered: RuleRecord[] = rules.map((r, i) => ({
-    ...r,
-    renderedTier: i < maxRules ? "full" : "compact",
-  }));
-  const fullRules = tiered.filter((r) => r.renderedTier === "full");
-  const tailRules = tiered.filter((r) => r.renderedTier === "compact");
+  // The doc gets the best-ranked output.maxRules rules; the rest stay in the provenance
+  // sidecar (issue #29). planDoc only ever sees the slice, so no section can name a rule
+  // past the cut. It may still leave out a rule it was given (omitted by the model with a
+  // low score, or over the line budget), so renderedTier comes from the final plan.
+  const plan = await planDoc(rules.slice(0, config.output.maxRules), config.intent, patterns.areas, provider, warnings);
+  const planned = new Set(plan.sections.flatMap((s) => s.ruleIds));
+  const tiered: RuleRecord[] = rules.map((r) => ({ ...r, renderedTier: planned.has(r.id) ? "full" : "sidecar" }));
 
-  const { plan, trimmedIds } = await planDoc(fullRules, config.intent, patterns.areas, provider, warnings);
-
-  // Fix (renderedTier must match reality): select.ts's enforce()/trimToBudget can
-  // silently drop full-tier rules from every planned section to hit its own
-  // 400-line budget — a cap wholly separate from output.maxRules, and one a large
-  // "no cap" maxRules (per the README) re-arms on a big corpus. A rule cut there
-  // is still genuinely known-good content, so it's demoted to the compact tier
-  // here rather than left claiming renderedTier "full" while rendering nowhere.
-  // `tiered` stays globally score-desc sorted (built from the already-sorted
-  // `rules`), so filtering it for the new tier assignment keeps the tail in
-  // score order for free — no re-sort needed.
-  const trimmedIdSet = new Set(trimmedIds);
-  const finalTiered: RuleRecord[] = trimmedIdSet.size === 0
-    ? tiered
-    : tiered.map((r) => (trimmedIdSet.has(r.id) ? { ...r, renderedTier: "compact" } : r));
-  const finalFullRules = trimmedIdSet.size === 0 ? fullRules : finalTiered.filter((r) => r.renderedTier === "full");
-  const finalTailRules = trimmedIdSet.size === 0 ? tailRules : finalTiered.filter((r) => r.renderedTier === "compact");
-
-  const draft = renderDraft(plan, finalFullRules, contested, config, finalTailRules);
+  const draft = renderDraft(plan, tiered, contested, config);
 
   const provenance = ProvenanceSchema.parse({
     generatedAt: new Date(now()).toISOString(),
     intent: config.intent,
     ...(deps.corpus ? { corpus: deps.corpus } : {}),
-    rules: finalTiered,
+    rules: tiered,
     dropped,
     contested,
   });

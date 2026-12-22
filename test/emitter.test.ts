@@ -186,6 +186,23 @@ test("per-area layout (fresh repo): .prlore/AGENTS.md gets links + full draft, .
   expect(ProvenanceSchema.parse(sidecar)).toEqual(provenance);
 });
 
+test("per-area: a sidecar-only rule gets no stub and no line in another rule's stub", async () => {
+  const repoPath = await tmpRepo();
+  await mkdir(join(repoPath, "auth"));
+  await mkdir(join(repoPath, "webapp"));
+  const provenance = mkProvenance([
+    mkRule({ id: "1", statement: "shown rule", scope: ["auth/**"], renderedTier: "full" }),
+    mkRule({ id: "2", statement: "tail rule", scope: ["auth/**", "webapp/**"], renderedTier: "sidecar" }),
+  ]);
+
+  await emitDraft("# Conventions\n\nbody\n", provenance, { repoPath, target: "AGENTS.md", layout: "per-area" });
+
+  const stub = await readFile(join(repoPath, ".prlore", "areas", "auth.md"), "utf8");
+  expect(stub).toContain("shown rule");
+  expect(stub).not.toContain("tail rule");
+  await expect(stat(join(repoPath, ".prlore", "areas", "webapp.md"))).rejects.toThrow();
+});
+
 test("per-area stub files are managed blocks too: existing stub with valid markers gets its region replaced only", async () => {
   const repoPath = await tmpRepo();
   await mkdir(join(repoPath, "auth"), { recursive: true });

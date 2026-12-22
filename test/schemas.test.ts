@@ -8,7 +8,7 @@ test("MineConfig applies spec defaults from minimal input", () => {
   const c = MineConfigSchema.parse({ repo: "owner/name", intent: "onboard an AI agent" });
   expect(c.baseUrl).toBe("https://api.github.com");
   expect(c.timeRange.maxPrs).toBe(1500);
-  expect(c.output).toEqual({ target: "AGENTS.md", layout: "auto", citations: "inline-light", maxRules: 60 });
+  expect(c.output).toEqual({ target: "AGENTS.md", layout: "auto", citations: "inline-light", maxRules: 40 });
   expect(c.model.provider).toBe("auto");
   expect(c.model.maxBudgetUsd).toBeUndefined();
 });

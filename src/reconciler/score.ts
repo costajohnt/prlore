@@ -39,6 +39,18 @@ export function recurrenceOf(evidence: EvidenceRecord[]): number {
   return Math.min(1, SCORING.recurrenceBase + SCORING.recurrencePerPr * Math.max(0, prs.size - 1));
 }
 
+// Order of the rendered doc and of the maxRules cut (issue #29). recurrenceOf stops
+// counting at 3 PRs and ignores who spoke, so score alone can't tell a rule three
+// maintainers repeated in ten PRs from one said three times by one person. Kept apart from
+// score, which stays 0..1 for the include and contested thresholds. A rule from one PR and
+// one reviewer, or from the code alone, ranks at its plain score.
+export function rankOf(rule: { score: number; evidence: EvidenceRecord[] }): number {
+  const verified = rule.evidence.filter((e) => e.verified);
+  const prs = new Set(verified.map((e) => e.pr)).size;
+  const reviewers = new Set(verified.map((e) => e.author)).size;
+  return rule.score * (1 + Math.log2(Math.max(1, prs) * Math.max(1, reviewers)));
+}
+
 export function recencyOf(evidence: EvidenceRecord[], now: number): number {
   // Only VERIFIED evidence may drive recency: unverified entries keep the model's
   // claimed createdAt (verification never corrected it), so counting them would let

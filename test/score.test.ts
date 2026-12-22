@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import type { EvidenceRecord } from "../src/schemas/provenance.js";
 import {
   GENERALITY_MULTIPLIER, INCLUDE_THRESHOLD, RECURRENCE_FLOOR_MIN_PRS, SCORING, authorityOf,
-  corroborationOf, failsRecurrenceFloor, recencyOf, recurrenceOf, scoreRule,
+  corroborationOf, failsRecurrenceFloor, rankOf, recencyOf, recurrenceOf, scoreRule,
 } from "../src/reconciler/score.js";
 
 const NOW = new Date("2026-07-01T00:00:00Z").getTime();
@@ -26,6 +26,16 @@ test("recurrence: saturating on distinct verified PRs", () => {
   expect(recurrenceOf([ev({ pr: 1 }), ev({ pr: 2 }), ev({ pr: 3 }), ev({ pr: 4 })])).toBe(1);
   expect(recurrenceOf([ev({ pr: 1 }), ev({ pr: 1 })])).toBe(0.5); // same PR twice
   expect(recurrenceOf([ev({ pr: 1, verified: false }), ev({ pr: 2 })])).toBe(0.5); // unverified doesn't count
+});
+
+test("rank: score raised by distinct verified PRs and reviewers; one PR, no PR, and unverified evidence add nothing", () => {
+  const rank = (evidence: EvidenceRecord[]) => rankOf({ score: 0.5, evidence });
+  expect(rank([])).toBe(0.5);
+  expect(rank([ev({})])).toBe(0.5);
+  expect(rank([ev({}), ev({ pr: 2, author: "b", verified: false })])).toBe(0.5);
+  const threePrs = [ev({ pr: 1 }), ev({ pr: 2 }), ev({ pr: 3 })];
+  expect(rank([...threePrs, ev({ pr: 4 })])).toBeGreaterThan(rank(threePrs));
+  expect(rank([...threePrs, ev({ pr: 3, author: "b" })])).toBeGreaterThan(rank(threePrs));
 });
 
 test("recency: half-life 12 months on the newest evidence", () => {

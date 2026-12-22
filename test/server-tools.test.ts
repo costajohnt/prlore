@@ -198,7 +198,7 @@ test("mine -> status -> preview -> write happy path", async () => {
   expect(previewRes.isError).toBeFalsy();
   const preview = JSON.parse(textOf(previewRes));
   expect(preview.markdown).toContain("Always write tests first");
-  expect(preview.stats).toEqual({ rulesIncluded: 1, droppedCount: 0, contestedCount: 0 });
+  expect(preview.stats).toEqual({ rulesIncluded: 1, sidecarOnlyCount: 0, droppedCount: 0, contestedCount: 0 });
   expect(preview.targetExists).toBe(false);
   expect(preview.wouldRefuse).toBe(false);
   expect(preview.writePlan).toBe("will write .prlore/AGENTS.md and add a pointer block to AGENTS.md");
@@ -639,20 +639,21 @@ test("mine refuses a stateDir outside repoPath (audit 2026-11-07 H1)", async () 
   expect(manager.startCalls).toHaveLength(0);
 });
 
-test("preview lists statements dropped as not actionable, sanitized", async () => {
+test("preview lists statements dropped as not actionable or already in the target file, sanitized, and counts sidecar-only rules", async () => {
   const manager = new StubJobManager();
   const client = await connectedClient(manager);
   await client.callTool({ name: "mine", arguments: { repo: "octo/repo", intent: "x", repoPath: await tmpRepo() } });
   const statement = "Copilot <b>comments</b> are worth a look.";
   const provenance: Provenance = {
-    ...mkProvenance([mkRule()]),
-    dropped: [mkRule({ id: "2", statement, droppedReason: "not-actionable" }), mkRule({ id: "3", statement: "Low scoring rule" })],
+    ...mkProvenance([mkRule(), mkRule({ id: "5", renderedTier: "sidecar" })]),
+    dropped: [mkRule({ id: "2", statement, droppedReason: "not-actionable" }), mkRule({ id: "3", statement: "Low scoring rule" }), mkRule({ id: "4", statement, droppedReason: "in-target-file" })],
   };
   manager.completeToReady({ draft: mkDraft([]), provenance, contested: [] });
 
   const preview = JSON.parse(textOf(await client.callTool({ name: "preview", arguments: {} })));
   expect(preview.notActionable).toEqual([{ id: "2", statement: sanitize(statement) }]);
-  expect(preview.stats.droppedCount).toBe(2);
+  expect(preview.inTargetFile).toEqual([{ id: "4", statement: sanitize(statement) }]);
+  expect(preview.stats).toMatchObject({ rulesIncluded: 2, sidecarOnlyCount: 1, droppedCount: 3 });
 });
 
 test("preview sanitizes contested statements, reasons, and quotes before they reach the host agent", async () => {

@@ -3,6 +3,7 @@ import { BudgetExceededError, type ModelProvider } from "../model/provider.js";
 import type { PatternsModel } from "../schemas/patterns-model.js";
 import type { RuleRecord } from "../schemas/provenance.js";
 import { UNTRUSTED_DATA_RULE, untrustedFence } from "../util/untrusted.js";
+import { rankOf } from "./score.js";
 
 export const DocPlanSchema = z.object({
   title: z.string().min(1),
@@ -53,7 +54,7 @@ function dropUnknownAndDuplicates(sections: DocPlanSection[], knownIds: Set<stri
 function rescueOmitted(sections: DocPlanSection[], rules: RuleRecord[], seen: Set<string>): DocPlanSection[] {
   const rescued = rules
     .filter((r) => !seen.has(r.id) && r.score >= RESCUE_THRESHOLD)
-    .sort((a, b) => b.score - a.score);
+    .sort((a, b) => rankOf(b) - rankOf(a));
   if (rescued.length === 0) return sections;
 
   const out = sections.map((s) => ({ heading: s.heading, ruleIds: [...s.ruleIds] }));
@@ -70,18 +71,8 @@ function estimateLines(sections: DocPlanSection[]): number {
   return HEADER_LINES + sections.reduce((sum, s) => sum + SECTION_OVERHEAD_LINES + s.ruleIds.length, 0);
 }
 
-// Returns the surviving sections PLUS the ids it had to remove to hit budget —
-// callers must not let those ids vanish silently (see the "Fix" test in
-// synthesize.test.ts): a rule cut here is genuinely known-good content, just
-// too much of it for one document, so it belongs in the compact tail rather
-// than disappearing from the rendered doc while its provenance still claims
-// full-tier treatment.
-function trimToBudget(
-  sections: DocPlanSection[],
-  ruleById: Map<string, RuleRecord>,
-): { sections: DocPlanSection[]; trimmedIds: string[] } {
+function trimToBudget(sections: DocPlanSection[], ruleById: Map<string, RuleRecord>): DocPlanSection[] {
   let current = sections.map((s) => ({ heading: s.heading, ruleIds: [...s.ruleIds] }));
-  const trimmedIds: string[] = [];
 
   while (estimateLines(current) > LINE_BUDGET) {
     let largestIndex = -1;
@@ -97,46 +88,35 @@ function trimToBudget(
 
     const section = current[largestIndex]!;
     let lowestIndex = -1;
-    let lowestScore = Infinity;
+    let lowestRank = Infinity;
     for (let i = 0; i < section.ruleIds.length; i++) {
-      const score = ruleById.get(section.ruleIds[i]!)!.score;
-      if (score < lowestScore) {
-        lowestScore = score;
+      const rank = rankOf(ruleById.get(section.ruleIds[i]!)!);
+      if (rank < lowestRank) {
+        lowestRank = rank;
         lowestIndex = i;
       }
     }
-    trimmedIds.push(section.ruleIds[lowestIndex]!);
     section.ruleIds.splice(lowestIndex, 1);
     current = current.filter((s) => s.ruleIds.length > 0);
   }
 
-  return { sections: current, trimmedIds };
+  return current;
 }
 
-export interface PlanResult {
-  plan: DocPlan;
-  // Ids trimToBudget removed from every section to fit the 400-line cap. The
-  // caller (synthesize.ts) owns routing these into the compact tail and
-  // correcting their renderedTier — enforce() only knows about sections, not
-  // the tiering concept.
-  trimmedIds: string[];
-}
-
-function enforce(draft: DocPlan, rules: RuleRecord[]): PlanResult {
+function enforce(draft: DocPlan, rules: RuleRecord[]): DocPlan {
   const ruleById = new Map(rules.map((r) => [r.id, r]));
   const knownIds = new Set(rules.map((r) => r.id));
 
   const { sections: deduped, seen } = dropUnknownAndDuplicates(draft.sections, knownIds);
   const rescued = rescueOmitted(deduped, rules, seen);
-  const { sections: trimmed, trimmedIds } = trimToBudget(rescued, ruleById);
 
-  return { plan: { ...draft, sections: trimmed }, trimmedIds };
+  return { ...draft, sections: trimToBudget(rescued, ruleById) };
 }
 
 // Deterministic degradation, mirroring cluster/reconcile: if the model is unavailable at this
-// last step, emit a single score-desc section rather than failing after all the expensive work.
+// last step, emit a single best-ranked-first section rather than failing after all the expensive work.
 function fallbackDraft(rules: RuleRecord[]): DocPlan {
-  const ruleIds = [...rules].sort((a, b) => b.score - a.score).map((r) => r.id);
+  const ruleIds = [...rules].sort((a, b) => rankOf(b) - rankOf(a)).map((r) => r.id);
   return {
     title: "Project conventions",
     overview: "",
@@ -151,7 +131,7 @@ export async function planDoc(
   areas: PatternsModel["areas"],
   provider: ModelProvider,
   warnings?: string[],
-): Promise<PlanResult> {
+): Promise<DocPlan> {
   let draft: DocPlan;
   try {
     draft = await provider.complete({

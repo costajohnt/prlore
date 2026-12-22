@@ -340,12 +340,15 @@ export async function emitDraft(
     }
   }
 
+  // Rules kept out of the root doc stay out of the area files too.
+  const renderedRules = provenance.rules.filter((r) => r.renderedTier !== "sidecar");
+
   // Second, independent gate (see isInsideRepo doc comment): drop — never
   // throw — any area whose resolved stub path would land outside repoPath. A
   // dropped area is excluded from BOTH the stub write and the root's "## Areas"
   // links, so the two never disagree about which areas exist.
   const resolveAreas = async (stubPathFor: (area: string) => string): Promise<string[]> => {
-    const segments = areaFirstSegments(provenance.rules);
+    const segments = areaFirstSegments(renderedRules);
     const candidateAreas = await existingDirs(repoPath, segments);
     const confined: string[] = [];
     for (const area of candidateAreas) {
@@ -381,7 +384,7 @@ export async function emitDraft(
     for (const area of areas) {
       planned.push({
         path: areaStubPath(area),
-        content: computeManagedContent(areaStubPath(area), areaStubBody(area, target, provenance.rules)),
+        content: computeManagedContent(areaStubPath(area), areaStubBody(area, target, renderedRules)),
       });
     }
   }

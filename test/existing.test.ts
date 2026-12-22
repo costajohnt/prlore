@@ -1,0 +1,168 @@
+import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import { sanitize } from "../src/emitter/markers.js";
+import type { CompleteOptions, ModelProvider } from "../src/model/provider.js";
+import { readHumanText, statedIn } from "../src/reconciler/existing.js";
+import { synthesize } from "../src/reconciler/synthesize.js";
+import type { CandidateLearning } from "../src/schemas/candidate-learning.js";
+import { MineConfigSchema } from "../src/schemas/mine-config.js";
+import type { NormalizedPr } from "../src/schemas/normalized-pr.js";
+
+const tmp = () => mkdtemp(join(tmpdir(), "prlore-existing-"));
+const RULE = "User-facing messages go in messages.properties";
+
+test.each([
+  ["same text", "User-facing messages go in messages.properties.", RULE],
+  ["case, bullets and emphasis", "* **user-facing** messages go in `messages.properties`", RULE],
+  ["a sentence inside a wrapped paragraph", "We localize. User-facing messages\ngo in messages.properties. Ask first.", RULE],
+  ["a bullet copied from a prlore doc", `- **${sanitize(RULE)}** \u2014 so they can be translated _(#12, #40)_`, RULE],
+  ["a different negation word", "Don\u2019t log request bodies in handlers", "Never log request bodies in handlers"],
+  ["one extra word", "Run the full unit test suite before merging", "Run the unit test suite before merging"],
+])("already stated: %s", (_name, text, statement) => {
+  expect(statedIn(`# Team rules\n\nIntro.\n\n${text}\n`)(statement)).toBe(true);
+});
+
+test.each([
+  ["opposite", "Always log request bodies in handlers", "Never log request bodies in handlers"],
+  ["swapped order", "Prefer spaces over tabs in source files", "Prefer tabs over spaces in source files"],
+  ["different number", "Indent yaml config files with 4 spaces", "Indent yaml config files with 2 spaces"],
+  ["different operator", "Compare ids with == in query code", "Compare ids with === in query code"],
+  ["added exception", "Use named exports in every shared module except routes", "Use named exports in every shared module"],
+  ["narrower", "Write tests for billing endpoints under src/billing", "Write tests"],
+  ["words spread over two bullets", "- Messages are user-facing\n- Go in messages.properties", RULE],
+  ["empty file", "", RULE],
+])("not already stated: %s", (_name, text, statement) => {
+  expect(statedIn(text)(statement)).toBe(false);
+});
+
+test("readHumanText returns only what is outside prlore's block, from the target or the output file", async () => {
+  const repo = await tmp();
+  const block = "<!-- prlore:begin -->\n- mined\n<!-- prlore:end -->";
+  await writeFile(join(repo, "AGENTS.md"), `mine above\n${block}\nmine below\n`);
+  const file = join(await tmp(), "my rules.md");
+  await writeFile(file, `personal\n${block}\n`);
+
+  const target = await readHumanText(repo, "AGENTS.md");
+  expect(target).toContain("mine above");
+  expect(target).toContain("mine below");
+  expect(target).not.toContain("- mined");
+  expect(await readHumanText(repo, "AGENTS.md", file)).toMatch(/^personal\s*$/);
+});
+
+test("readHumanText reads nothing when the file is missing, damaged, or a link out of the repo", async () => {
+  const repo = await tmp();
+  expect(await readHumanText(repo, "AGENTS.md")).toBe("");
+  await writeFile(join(repo, "AGENTS.md"), "text\n<!-- prlore:begin -->\n- mined\n");
+  expect(await readHumanText(repo, "AGENTS.md")).toBe("");
+  const outside = join(await tmp(), "secret.md");
+  await writeFile(outside, "secret");
+  await symlink(outside, join(repo, "LINK.md"));
+  expect(await readHumanText(repo, "LINK.md")).toBe("");
+});
+
+// ---- through synthesize -----------------------------------------------------------
+
+const failing: ModelProvider = {
+  spentUsd: () => 0,
+  async complete<T>(_opts: CompleteOptions<T>): Promise<T> {
+    throw new Error("every model call falls back deterministically");
+  },
+};
+
+/** One rule per entry; `by[i]` lists the reviewer who stated it in each of its PRs. */
+function corpus(entries: { statement: string; by: string[] }[]): { candidates: CandidateLearning[]; prs: NormalizedPr[] } {
+  const updatedAt = "2026-06-15T00:00:00Z";
+  const prs: NormalizedPr[] = [];
+  const candidates = entries.map(({ statement, by }): CandidateLearning => ({
+    statement,
+    category: "process",
+    polarity: "prescriptive",
+    scope: [],
+    evidence: by.map((author) => {
+      const number = prs.length + 1;
+      prs.push({
+        number, title: `PR ${number}`, body: statement, author, authorAssociation: "OWNER", state: "MERGED",
+        mergedAt: null, updatedAt, labels: [], files: [], threads: [], reviews: [], comments: [],
+      });
+      return { pr: number, author, association: "OWNER", quote: statement, createdAt: updatedAt };
+    }),
+  }));
+  return { candidates, prs };
+}
+
+async function run(repoPath: string, entries: { statement: string; by: string[] }[], output: object = {}) {
+  const { candidates, prs } = corpus(entries);
+  return synthesize(
+    MineConfigSchema.parse({ repo: "acme/widgets", intent: "help new contributors", output }),
+    { areas: [], patterns: [], migrations: [], meta: { languages: [], frameworks: [], tooling: [] } },
+    candidates,
+    prs,
+    { provider: failing, repoPath, now: () => Date.parse("2026-07-01T00:00:00Z") },
+  );
+}
+
+const OTHER = "Update the changelog on every release";
+
+test.each(["target", "file"] as const)("synthesize drops a rule the %s already states by hand, with its reason", async (kind) => {
+  const repo = await tmp();
+  const path = kind === "target" ? join(repo, "AGENTS.md") : join(await tmp(), "conventions.md");
+  await writeFile(path, `# Ours\n\n- ${RULE}.\n`);
+
+  const { draft, provenance } = await run(
+    repo,
+    [{ statement: RULE, by: ["ann"] }, { statement: OTHER, by: ["ann"] }],
+    kind === "file" ? { file: path } : {},
+  );
+
+  expect(provenance.rules.map((r) => r.statement)).toEqual([OTHER]);
+  expect(provenance.dropped.map((r) => [r.statement, r.droppedReason])).toEqual([[RULE, "in-target-file"]]);
+  expect(draft).not.toContain(sanitize(RULE));
+});
+
+test("a rule that is only in prlore's own block is not a duplicate, so a re-run keeps it", async () => {
+  const repo = await tmp();
+  const file = join(await tmp(), "conventions.md");
+  await writeFile(file, `mine\n\n<!-- prlore:begin -->\n- **${sanitize(RULE)}**\n<!-- prlore:end -->\n`);
+
+  const { provenance } = await run(repo, [{ statement: RULE, by: ["ann"] }], { file });
+
+  expect(provenance.rules.map((r) => r.statement)).toEqual([RULE]);
+});
+
+test("an unreadable target file skips the comparison with a warning instead of failing the run", async () => {
+  const repo = await tmp();
+  await mkdir(join(repo, "AGENTS.md"));
+
+  const { provenance, warnings } = await run(repo, [{ statement: RULE, by: ["ann"] }]);
+
+  expect(provenance.rules).toHaveLength(1);
+  expect(warnings.some((w) => w.startsWith("rules were not checked against the target file:"))).toBe(true);
+});
+
+test("the maxRules cut keeps the rule more PRs and reviewers stated, where score alone ties", async () => {
+  const { draft, provenance } = await run(
+    await tmp(),
+    [
+      { statement: OTHER, by: ["ann", "ann", "ann"] },
+      { statement: RULE, by: ["ann", "bob", "cat", "dan", "ann", "bob"] },
+    ],
+    { maxRules: 1 },
+  );
+
+  expect(provenance.rules[0]!.score).toBe(provenance.rules[1]!.score);
+  expect(provenance.rules.map((r) => [r.statement, r.renderedTier])).toEqual([[RULE, "full"], [OTHER, "sidecar"]]);
+  expect(draft).toContain(sanitize(RULE));
+  expect(draft).not.toContain(OTHER);
+});
+
+test("by default the doc holds 40 rules and the rest are only in provenance", async () => {
+  const entries = Array.from({ length: 45 }, (_, i) => ({ statement: `Follow convention ${i} everywhere`, by: ["ann"] }));
+
+  const { draft, provenance } = await run(await tmp(), entries);
+
+  expect(draft.split("\n").filter((l) => l.startsWith("- "))).toHaveLength(40);
+  expect(provenance.rules).toHaveLength(45);
+  expect(provenance.rules.filter((r) => r.renderedTier === "sidecar")).toHaveLength(5);
+});

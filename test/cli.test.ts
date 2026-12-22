@@ -320,7 +320,7 @@ test("--max-rules threads a positive integer into config.output.maxRules", async
   expect(manager.startCalls[0]!.config.output.maxRules).toBe(5);
 });
 
-test("no --max-rules -> config.output.maxRules falls through to the schema default (60)", async () => {
+test("no --max-rules -> config.output.maxRules falls through to the schema default (40)", async () => {
   const repoPath = await tmpRepo();
   const manager = new ScriptedJobManager([readyStatus()], { draft: mkDraft([]), provenance: mkProvenance([mkRule()]), contested: [] });
   const { stdout, stderr } = streams();
@@ -335,7 +335,7 @@ test("no --max-rules -> config.output.maxRules falls through to the schema defau
   });
 
   expect(code).toBe(0);
-  expect(manager.startCalls[0]!.config.output.maxRules).toBe(60);
+  expect(manager.startCalls[0]!.config.output.maxRules).toBe(40);
 });
 
 test("--max-rules 0 -> usage error, exit 2 (positive int only, no zero-means-uncapped)", async () => {
@@ -735,13 +735,14 @@ test("job warnings are printed to stderr; a reconcile fallback fails the run (ex
   expect(confirmed).toBe(false);
 });
 
-test("statements dropped as not actionable are listed on stderr; other drops are only counted", async () => {
+test("statements dropped as not actionable or already in the target file are listed on stderr; other drops are only counted", async () => {
   const repoPath = await tmpRepo();
   const provenance: Provenance = {
     ...mkProvenance([mkRule()]),
     dropped: [
       mkRule({ id: "2", statement: "Copilot comments are\nworth a look.", droppedReason: "not-actionable" }),
       mkRule({ id: "3", statement: "Low scoring rule" }),
+      mkRule({ id: "4", statement: "Keep a changelog", droppedReason: "in-target-file" }),
     ],
   };
   const manager = new ScriptedJobManager([readyStatus()], { draft: mkDraft([]), provenance, contested: [] });
@@ -758,7 +759,25 @@ test("statements dropped as not actionable are listed on stderr; other drops are
 
   expect(err()).toContain("dropped (not actionable): Copilot comments are worth a look.\n");
   expect(err()).not.toContain("Low scoring rule");
-  expect(err()).toContain("1 rules, 2 dropped");
+  expect(err()).toContain("dropped (already in the target file): Keep a changelog\n");
+  expect(err()).toContain("1 rules, 3 dropped");
+  expect(err()).not.toContain("not in the doc"); // nothing was left out
+});
+
+test("the preview says how many rules are only in the sidecar", async () => {
+  const provenance = mkProvenance([mkRule({ renderedTier: "full" }), mkRule({ id: "2", renderedTier: "sidecar" })]);
+  const { stdout, stderr, err } = streams();
+
+  await runMineCli(baseArgv("octo/repo", await tmpRepo(), ["--dry-run"]), {
+    makeDeps,
+    manager: new ScriptedJobManager([readyStatus()], { draft: mkDraft([]), provenance, contested: [] }),
+    stdout,
+    stderr,
+    confirm: async () => false,
+    pollIntervalMs: 0,
+  });
+
+  expect(err()).toContain("1 of those rules are not in the doc, only in .prlore/provenance.json");
 });
 
 test("contested lines on stderr have terminal control and bidi characters stripped", async () => {

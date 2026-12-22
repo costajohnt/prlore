@@ -58,10 +58,10 @@ usage: prlore mine <owner/repo> [options]
                              only prlore's own marked block is replaced
                              (--target and --output-file are mutually
                              exclusive)
-  --max-rules <n>             cap on rules rendered in full detail; the rest
-                             render as compact one-liners in a trailing
-                             section (default: 60; must be a positive
-                             integer — pass a large number for "no cap")
+  --max-rules <n>             most rules to put in the doc, best ranked first;
+                             the rest are kept only in
+                             .prlore/provenance.json (default: 40; must be a
+                             positive integer)
   --yes                       skip the write confirmation prompt
   --dry-run                   preview only; never writes, even with --yes
 ```
@@ -374,13 +374,18 @@ script-built fixture git repo.
   draft exceeds 400 lines OR 24,000 bytes (~6k tokens), whichever trips
   first — a handful of very long rule lines can blow past a reasonable doc
   size while staying under the line-count check alone.
-- **Tiered rendering caps how many rules get full treatment.** Only the top
-  `output.maxRules` (default 60, by score — rules already arrive score-sorted)
-  render in full inside their planned sections. Anything beyond the cap still
-  ships, just compressed: one line each (`- statement _(citations)_`, no
-  rationale) in a single trailing `## Additional conventions (lower signal)`
-  section, before the contested section. Nothing is dropped from the doc by
-  this — `provenance.rules` still carries full records for every rule,
-  tagged with `renderedTier: "full" | "compact"`. Set `--max-rules` (CLI) or
-  `output.maxRules` (MCP config) to change the cutoff; it must be a positive
-  integer, so "no cap" means passing a large number, not `0`.
+- **The doc is short on purpose.** Only the best-ranked `output.maxRules` rules
+  (default 40) are written to it. The rest are kept in `provenance.rules` with
+  `renderedTier: "sidecar"`, and the preview says how many there are. Rank is
+  the rule's score, raised by the number of distinct PRs and distinct reviewers
+  that stated it. Set `--max-rules` (CLI) or `output.maxRules` (MCP config) to
+  change the cutoff; it must be a positive integer. However high it is, the doc
+  stops at about 400 lines.
+- **Rules you already wrote down are not repeated.** Before the cut, a rule that
+  one sentence of the target file (`AGENTS.md`, or the `--output-file` file)
+  already states outside prlore's block is moved to `provenance.dropped` with
+  `droppedReason: "in-target-file"` and listed in the preview (`dropped (already
+  in the target file):` on CLI stderr, `inTargetFile` in the MCP `preview`). The
+  match is by wording: the same content words in the same order, give or take a
+  few extra ones. A paraphrase is not recognized and stays in the doc. The file
+  is compared locally and never sent to the model provider.

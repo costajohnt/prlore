@@ -10,7 +10,7 @@ import { previewWrite, writePlanSummary } from "./emitter/mode.js";
 import type { JobDeps, JobManagerApi } from "./jobs/manager.js";
 import { hasClaudeCli, selectProvider } from "./model/select-provider.js";
 import { MineConfigSchema, type MineConfig } from "./schemas/mine-config.js";
-import type { ContestedItem, Provenance } from "./schemas/provenance.js";
+import type { ContestedItem, Provenance, RuleRecord } from "./schemas/provenance.js";
 
 // Phase 6 Task 5 seam: `mine`'s real wiring (resolveToken -> withRetry(makeTransport) +
 // a real AnthropicProvider) reaches out to GitHub and Anthropic — no way to inject a
@@ -149,7 +149,7 @@ export function registerTools(
     "preview",
     {
       description:
-        "Preview the draft a completed mining job produced. Requires the job to be ready-for-preview. Issues a confirmToken that `write` must echo back — the only way to actually write files. `contested` lists rules that need a human keep/drop call, including low-confidence rules (lowConfidence: true) whose statement is poorly supported by the reviewer quote it cites. `notActionable` lists statements dropped as praise, questions, or advice that names nothing concrete.",
+        "Preview the draft a completed mining job produced. Requires the job to be ready-for-preview. Issues a confirmToken that `write` must echo back — the only way to actually write files. `contested` lists rules that need a human keep/drop call, including low-confidence rules (lowConfidence: true) whose statement is poorly supported by the reviewer quote it cites. `notActionable` lists statements dropped as praise, questions, or advice that names nothing concrete, and `inTargetFile` lists rules dropped because the target file already states them outside prlore's block. `stats.sidecarOnlyCount` rules are past output.maxRules: they are in provenance.json, not in the doc.",
       inputSchema: { jobId: z.string().optional() },
     },
     async ({ jobId }) => {
@@ -199,14 +199,16 @@ export function registerTools(
         }));
         const lowConfidenceCount = contested.filter((c) => c.lowConfidence).length;
 
-        const notActionable = result.provenance.dropped
-          .filter((r) => r.droppedReason === "not-actionable")
-          .map((r) => ({ id: r.id, statement: sanitize(r.statement) }));
+        const droppedFor = (reason: RuleRecord["droppedReason"]) =>
+          result.provenance.dropped
+            .filter((r) => r.droppedReason === reason)
+            .map((r) => ({ id: r.id, statement: sanitize(r.statement) }));
 
         return jsonContent({
           markdown: result.draft,
           contested,
-          notActionable,
+          notActionable: droppedFor("not-actionable"),
+          inTargetFile: droppedFor("in-target-file"),
           ...(lowConfidenceCount > 0
             ? {
                 lowConfidenceNote:
@@ -217,6 +219,7 @@ export function registerTools(
             : {}),
           stats: {
             rulesIncluded: result.provenance.rules.length,
+            sidecarOnlyCount: result.provenance.rules.filter((r) => r.renderedTier === "sidecar").length,
             droppedCount: result.provenance.dropped.length,
             contestedCount: result.contested.length,
           },
