@@ -26,6 +26,14 @@ export const EvidenceRecordSchema = z.object({
 });
 export type EvidenceRecord = z.infer<typeof EvidenceRecordSchema>;
 
+// A regex that matches a line breaking the rule, for `prlore check` (issue #29). Model
+// output: src/check/pattern.ts decides whether the pattern is safe to use.
+export const RuleCheckSchema = z.object({
+  pattern: z.string(),
+  extensions: z.array(z.string()).optional(), // file extensions it applies to; absent = all files
+});
+export type RuleCheck = z.infer<typeof RuleCheckSchema>;
+
 export const RuleRecordSchema = z.object({
   id: z.string(),
   statement: z.string().min(1),
@@ -61,6 +69,8 @@ export const RuleRecordSchema = z.object({
   // plan). "compact" is only read: sidecars from before issue #29 used it for one-liners
   // in a trailing section. Absent on 0.2.x sidecars and on dropped records.
   renderedTier: z.enum(["full", "sidecar", "compact"]).optional(),
+  // Additive, optional: only on rules that one line of code can break.
+  check: RuleCheckSchema.optional(),
 });
 export type RuleRecord = z.infer<typeof RuleRecordSchema>;
 

@@ -5,14 +5,15 @@ import type { Writable } from "node:stream";
 import { ReadStream as TtyReadStream } from "node:tty";
 import { fileURLToPath } from "node:url";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { runCheckCli } from "./check/check.js";
 import { runMineCli } from "./cli.js";
 import type { JobManagerApi } from "./jobs/manager.js";
 import { defaultMineDepsFactory } from "./server-tools.js";
 import { buildServer } from "./server.js";
 
 // Argv dispatch (plan Task 3): no args -> MCP stdio server exactly as before Task
-// 3 existed; `mine <owner/repo> [...]` -> the in-process CLI flow; anything else
-// -> usage to stderr, exit 2.
+// 3 existed; `mine <owner/repo> [...]` -> the in-process CLI flow; `check [base]` ->
+// the stored regex checks on a diff; anything else -> usage to stderr, exit 2.
 //
 // `main()` is exported and takes an injectable `MainIo` so tests can drive
 // dispatch without a real stdin/stdout stdio transport or real GitHub/Anthropic
@@ -95,7 +96,7 @@ const defaultIo: MainIo = {
   connectStdioServer: () => buildServer().connect(new StdioServerTransport()),
 };
 
-const USAGE = "usage: prlore [mine <owner/repo> [options]]\n";
+const USAGE = "usage: prlore [mine <owner/repo> [options] | check [base] [options]]\n";
 
 export async function main(argv: string[], io: MainIo = defaultIo): Promise<number> {
   if (argv.length === 0) {
@@ -116,6 +117,8 @@ export async function main(argv: string[], io: MainIo = defaultIo): Promise<numb
       confirm: realConfirm,
     });
   }
+
+  if (argv[0] === "check") return runCheckCli(argv.slice(1), io);
 
   io.stderr.write(`prlore: unknown command "${argv[0]}"\n\n${USAGE}`);
   return 2;

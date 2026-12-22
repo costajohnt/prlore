@@ -7,12 +7,13 @@ command.
 
 ## Usage
 
-prlore has two entry points from the same installed binary: `prlore` with no
+prlore has three entry points from the same installed binary: `prlore` with no
 arguments runs the MCP server; `prlore mine <owner/repo>` runs the full
 pipeline directly in a terminal, with an interactive preview-and-confirm step
-before anything is written.
+before anything is written; and `prlore check [base]` tests a diff against the
+mined rules (see "Checking a diff against the rules" below).
 
-Either way, prlore always operates against a **local checkout** of the target
+prlore always operates against a **local checkout** of the target
 repo — it runs `git grep`/`git log` against `repoPath` to corroborate what the
 PR discussion says against what the code actually does. Point `repoPath` (or,
 for the CLI, `--repo-path`) at a clone, not a bare `owner/name` reference.
@@ -102,6 +103,66 @@ prlore mine owner/repo --author yourlogin --days 730
 case-insensitively. When `--author` is given and `--intent` isn't, the
 default intent switches from the general onboarding phrasing to documenting
 the review feedback these authors received.
+
+### Checking a diff against the rules
+
+When one line of code is enough to break a rule, `mine` stores a regular
+expression for it in `.prlore/provenance.json`. `prlore check` runs those on the
+lines your commits added, with no model call and no network:
+
+```bash
+prlore check origin/main
+```
+
+```
+src/api/users.ts:42: User-facing messages go in messages.properties (rule 12)
+```
+
+```
+usage: prlore check [base] [options]
+
+  Runs the regex checks stored in .prlore/provenance.json on the lines that
+  the commits since <base> added (git diff base...HEAD). Uncommitted changes
+  are not checked. Prints file:line and the rule for each match.
+
+  [base]                     branch, tag or commit to compare with
+                             (default: origin/HEAD)
+  --repo-path <path>         local checkout to check (default: cwd)
+
+  --help                     print this text
+
+  exit codes: 0 no matches, 1 matches found, 2 a usage error, or no matches
+  but some or all checks could not run
+```
+
+As a pre-push hook, put `npx prlore check origin/main` in `.git/hooks/pre-push`.
+It checks the branch you have checked out (`HEAD`), even when you push another one.
+In CI, commit `.prlore/provenance.json` and fetch enough history to reach the
+base (`fetch-depth: 0` with `actions/checkout`). A linked `git worktree` with no
+`.prlore/` of its own uses the main checkout's.
+
+- **Read the checks before you rely on them.** The patterns are model output
+  derived from PR text, and a regex can match code that is fine. The `mine`
+  preview lists each one (`check:` on CLI stderr, `checks` in the MCP
+  `preview`). To turn one off, delete its `check` field in `provenance.json`;
+  the next `mine` run, including `--dry-run`, rewrites that file.
+- **This checks conventions; it is not a security gate.** A branch can edit a
+  committed `provenance.json` and remove the checks that would apply to it.
+- Only rules a maintainer stated get a check; ones marked `[fading]` and
+  contested ones don't. Rules left out of the doc by `--max-rules`, or because
+  the target file already states them, are still checked.
+- A check is stored and run only if its pattern compiles, is at most 200
+  characters and doesn't match an empty line, and it names usable file types
+  (extensions, or whole names such as `Dockerfile`) or none, meaning every file.
+  `mine` warns about a check it discards. Each one gets at most 0.5 seconds and a whole run about 10. One
+  that is invalid or too slow is skipped with a note on stderr, and a run that
+  skipped any and found nothing exits 2, not 0.
+- Not checked: lines over 2,000 characters (stderr says how many), files git
+  treats as binary, which includes `-diff` in `.gitattributes` (stderr names
+  them), and files under `.prlore/`. These don't change the exit code.
+- A diff over 64 MB can't be read and exits 2.
+- A `provenance.json` from before checks existed has none: `prlore check` says
+  so and exits 0. Re-run `mine` to add them.
 
 ### Where the output goes
 
@@ -349,8 +410,9 @@ script-built fixture git repo.
   instructions. This lowers prompt-injection risk; it doesn't remove it, so
   review the preview before writing.
 - Single repo per run; no GitLab/Bitbucket support; no continuous ingestion or
-  webhooks — this is a batch tool you re-run, not a review bot or an
-  enforcement tool.
+  webhooks — this is a batch tool you re-run, not a review bot. The
+  only enforcement is `prlore check`, which runs the stored regexes and nothing
+  more.
 - **Recurrence floor (always on, not configurable).** A non-contested rule
   backed by fewer than 2 distinct PRs, with no maintainer-tier (owner/member/
   collaborator) evidence, is demoted to `provenance.dropped` with
@@ -381,9 +443,12 @@ script-built fixture git repo.
   maintainer (owner, member or collaborator) stated, and patterns found in the
   code, come first, ordered by score and by how many PRs and maintainers stated
   them. Rules only outsiders stated come after, however often they are repeated,
-  and lose to a maintainer's rule they conflict with. Set `--max-rules` (CLI) or `output.maxRules` (MCP config) to
-  change the cutoff; it must be a positive integer. However high it is, the doc
-  stops at about 400 lines.
+  and lose to a maintainer's rule they conflict with. Who is a maintainer comes
+  from the association GitHub returns for your token. A maintainer whose
+  organization membership is private may appear to an outside token as a
+  contributor, and then ranks as an outsider. Set `--max-rules` (CLI) or
+  `output.maxRules` (MCP config) to change the cutoff; it must be a positive
+  integer. However high it is, the doc stops at about 400 lines.
 - **Rules you already wrote down are not repeated.** Before the cut, a rule that
   one sentence of the target file (`AGENTS.md`, or the `--output-file` file)
   already states outside prlore's block is moved to `provenance.dropped` with

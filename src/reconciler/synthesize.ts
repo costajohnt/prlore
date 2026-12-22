@@ -67,6 +67,8 @@ function toRuleRecord(rule: ReconciledRule, nowMs: number): RuleRecord {
     ...(rule.rationale ? { rationale: rule.rationale } : {}),
     ...(rule.generality ? { generality: rule.generality } : {}),
     ...(rule.mergedFrom && rule.mergedFrom.length > 0 ? { mergedFrom: rule.mergedFrom.map(String) } : {}),
+    // A rule on its way out is still worth a mention, but not a failed push.
+    ...(rule.check && rule.verdict !== "trending-away" ? { check: rule.check } : {}),
     evidence: rule.evidence,
     exemplars: rule.exemplars,
     lastCorroborated,

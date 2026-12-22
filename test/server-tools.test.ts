@@ -645,7 +645,7 @@ test("preview lists statements dropped as not actionable or already in the targe
   await client.callTool({ name: "mine", arguments: { repo: "octo/repo", intent: "x", repoPath: await tmpRepo() } });
   const statement = "Copilot <b>comments</b> are worth a look.";
   const provenance: Provenance = {
-    ...mkProvenance([mkRule(), mkRule({ id: "5", renderedTier: "sidecar" })]),
+    ...mkProvenance([mkRule(), mkRule({ id: "5", renderedTier: "sidecar", check: { pattern: "foo\\(\u001b", extensions: ["d.ts"] } })]),
     dropped: [mkRule({ id: "2", statement, droppedReason: "not-actionable" }), mkRule({ id: "3", statement: "Low scoring rule" }), mkRule({ id: "4", statement, droppedReason: "in-target-file" })],
   };
   manager.completeToReady({ draft: mkDraft([]), provenance, contested: [] });
@@ -653,6 +653,9 @@ test("preview lists statements dropped as not actionable or already in the targe
   const preview = JSON.parse(textOf(await client.callTool({ name: "preview", arguments: {} })));
   expect(preview.notActionable).toEqual([{ id: "2", statement: sanitize(statement) }]);
   expect(preview.inTargetFile).toEqual([{ id: "4", statement: sanitize(statement) }]);
+  expect(preview.checks).toEqual([
+    { id: "5", statement: sanitize("Always write tests first"), pattern: "foo\\(", extensions: [sanitize("d.ts")] },
+  ]);
   expect(preview.stats).toMatchObject({ rulesIncluded: 2, sidecarOnlyCount: 1, droppedCount: 3 });
 });
 

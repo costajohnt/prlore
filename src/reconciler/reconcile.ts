@@ -1,10 +1,11 @@
 import { z } from "zod";
 import type { GitRunner } from "../analyzer/git.js";
 import { trendFor } from "../analyzer/probes.js";
+import { MAX_PATTERN_LENGTH, toUsableCheck, usableExtensions } from "../check/pattern.js";
 import { BudgetExceededError, OutputTruncatedError, type ModelProvider } from "../model/provider.js";
 import { inBatches } from "./batch.js";
 import type { PatternsModel } from "../schemas/patterns-model.js";
-import type { EvidenceRecord, Verdict } from "../schemas/provenance.js";
+import type { EvidenceRecord, RuleCheck, Verdict } from "../schemas/provenance.js";
 import { MONTH_MS } from "../util/time.js";
 import { HIGH_AUTHORITY } from "./authority.js";
 import type { Cluster } from "./cluster.js";
@@ -23,6 +24,7 @@ export type ReconciledRule = Omit<Cluster, "id"> & {
   // never get this set.
   contestedWith?: number | string;
   probeResult?: { token: string; head: number; recent: number; prior: number };
+  check?: RuleCheck;
   exemplars: string[];
   syntheticScore?: number;
   // v0.3 Task 3: set by dedupe.ts when this rule is the KEPT member of a cross-bucket
@@ -38,6 +40,14 @@ const ReconciliationDraftSchema = z.object({
       proposedVerdict: z.enum(["corroborated", "trending-toward", "unobservable", "trending-away", "contradicted-stable"]),
       probeToken: z.string().trim().min(2).optional(), // a bare space would match every line
       probeExpectation: z.enum(["presence-supports", "presence-contradicts"]).optional(),
+      // A wrong type here costs the rule its check, not the whole batch its verdicts. It
+      // becomes an unusable value, so the check is reported as discarded; null is "no check".
+      // ("?." because the schema hint calls catch with no context.)
+      checkPattern: z.string().optional().catch((ctx) => (ctx?.input == null ? undefined : "")),
+      checkExtensions: z.preprocess(
+        (v) => (v === undefined || z.array(z.string()).safeParse(v).success ? v : []),
+        z.array(z.string()).optional(),
+      ),
     }),
   ),
 });
@@ -47,13 +57,23 @@ type Proposal = z.infer<typeof ReconciliationDraftSchema>["proposals"][number];
 // deep H2: one call over every cluster overflowed the 4096-token output cap).
 export const RECONCILE_BATCH = 40;
 
+// Starts the warning for a check that was proposed but can't be used. The rule itself is fine,
+// so JobManager doesn't treat it as a model failure.
+export const DISCARDED_CHECK = "check discarded";
+
 const SYSTEM = `You review a set of proposed engineering conventions ("clusters") against a
 summary of the repo's structural patterns model. For each cluster, propose a verdict: one of
 corroborated, trending-toward, unobservable, trending-away, contradicted-stable. If the cluster's
 claim concerns a specific token that can be searched for in the codebase (an API name, function,
 import, config key, etc.), supply probeToken (the exact token to search for) and probeExpectation:
 "presence-supports" if the token's presence in the code supports the claim, "presence-contradicts"
-if the claim asserts the token should NOT appear. Respond with ONLY JSON matching the schema.
+if the claim asserts the token should NOT appear.
+If a single line of source code is enough to see that the convention was broken, also supply
+checkPattern: a JavaScript regular expression, without slashes or flags and at most
+${MAX_PATTERN_LENGTH} characters, that matches a line BREAKING the convention and no line that follows it; and
+checkExtensions: the file extensions or whole file names it applies to, such as ["ts", "tsx"]
+or ["Dockerfile"]. Leave checkPattern out
+when the convention can't be judged from one line or ordinary code would match. Respond with ONLY JSON matching the schema.
 
 ${UNTRUSTED_DATA_RULE}`;
 
@@ -173,11 +193,18 @@ export async function reconcileClusters(
       verdict = "unobservable";
     }
 
+    // A check can fail a push, so an outsider's comment alone must not create one.
+    const pattern = maintainerEvidence(cluster).length > 0 ? proposal?.checkPattern : undefined;
+    const check = pattern === undefined ? null : toUsableCheck({ pattern, extensions: usableExtensions(proposal?.checkExtensions) });
+    if (pattern !== undefined && !check) {
+      warnings?.push(`${DISCARDED_CHECK} for rule ${cluster.id}: its pattern or its list of file types is unusable`);
+    }
     const rule: ReconciledRule = {
       ...cluster,
       verdict,
       exemplars: [],
       ...(probeResult ? { probeResult } : {}),
+      ...(check ? { check } : {}),
     };
     rules.push(rule);
     ruleByClusterId.set(cluster.id, rule);

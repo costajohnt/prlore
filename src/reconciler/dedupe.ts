@@ -194,9 +194,12 @@ export async function dedupeAcrossBuckets(
     const syntheticScores = members
       .map((m) => m.syntheticScore)
       .filter((s): s is number => s !== undefined);
+    // The members state the same norm, so an absorbed maintainer rule's check fits the kept one.
+    const check = kept.check ?? others.find((m) => m.check && maintainerEvidence(m).length > 0)?.check;
     const mergedRule: ReconciledRule = {
       ...kept,
       evidence,
+      ...(check ? { check } : {}),
       mergedFrom: [...(kept.mergedFrom ?? []), ...others.map((o) => o.id)],
       ...(syntheticScores.length > 0 ? { syntheticScore: Math.max(...syntheticScores) } : {}),
     };
