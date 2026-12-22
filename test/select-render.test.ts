@@ -76,7 +76,7 @@ test("unknown ruleIds are dropped and a duplicate id keeps only its first occurr
 
 // ---- Behavior 2: high-score rescue ----------------------------------------
 
-test("an omitted rule with score >= 0.5 is rescued into a trailing Other conventions section; a low-score omission stays out entirely", async () => {
+test("every rule the model omits is put back in a trailing Other conventions section, whatever its score", async () => {
   const r1 = mkRule("r1", 0.9);
   const r2 = mkRule("r2", 0.6);
   const r3 = mkRule("r3", 0.2);
@@ -92,8 +92,7 @@ test("an omitted rule with score >= 0.5 is rescued into a trailing Other convent
 
   const other = plan.sections.find((s) => s.heading === "Other conventions");
   expect(other).toBeDefined();
-  expect(other!.ruleIds).toContain("r2");
-  expect(plan.sections.some((s) => s.ruleIds.includes("r3"))).toBe(false); // r3 (score 0.2) in NO section
+  expect(other!.ruleIds).toEqual(["r2", "r3"]);
 });
 
 // ---- Behavior 3: line-budget trim -----------------------------------------

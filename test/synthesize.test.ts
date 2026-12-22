@@ -884,7 +884,7 @@ test("Fix: a merge between a synthetic code-only rule and a weak single-PR rule 
   expect(draft).not.toContain(sanitize(SYNTH_MERGE_PR_STATEMENT)); // the outsider's wording does not
 });
 
-test("merging with a code-only rule doesn't skip the low-confidence check for a statement tied to an unrelated maintainer quote", async () => {
+test("a statement tied to an unrelated maintainer quote can't replace the code-only rule it merges with", async () => {
   const quote = "Thanks for the patch, closing this one";
   const candidates: CandidateLearning[] = [{
     statement: SYNTH_MERGE_PR_STATEMENT,
@@ -902,14 +902,13 @@ test("merging with a code-only rule doesn't skip the low-confidence check for a 
     },
   };
 
-  const { provenance, contested } = await synthesize(baseConfig, { ...patterns, patterns: [pattern] }, candidates, [mkPr(30, quote)], {
+  const { provenance } = await synthesize(baseConfig, { ...patterns, patterns: [pattern] }, candidates, [mkPr(30, quote)], {
     provider,
     repoPath: await buildFixtureRepo(),
     now,
   });
 
-  expect(provenance.rules).toEqual([]);
-  expect(contested.map((c) => [c.statement, c.lowConfidence])).toEqual([[SYNTH_MERGE_PR_STATEMENT, true]]);
+  expect(provenance.rules.map((r) => r.statement)).toEqual([SYNTH_MERGE_PATTERN_STATEMENT]);
 });
 
 // ---- maxRules: the tail lives only in the provenance sidecar (issue #29) -----

@@ -16,7 +16,6 @@ import {
 import { atomicWriteFile } from "../state/atomic.js";
 import { loadCheckpoint, saveCheckpoint } from "../state/checkpoint.js";
 import { isActionable } from "./actionable.js";
-import { maintainerEvidence } from "./authority.js";
 import { clusterCandidates, MAX_CLUSTER_LEVELS } from "./cluster.js";
 import { dedupeAcrossBuckets } from "./dedupe.js";
 import { readHumanText, statedIn } from "./existing.js";
@@ -24,7 +23,7 @@ import { mergeCodeOnlyPatterns, reconcileClusters, type ReconciledRule } from ".
 import { renderDraft } from "./render.js";
 import { authorityOf, failsRecurrenceFloor, INCLUDE_THRESHOLD, rankOf, recurrenceOf, scoreRule } from "./score.js";
 import { planDoc } from "./select.js";
-import { isLowConfidence, LOW_CONFIDENCE_OVERLAP, verifyEvidence } from "./verify-evidence.js";
+import { isLowConfidence, LOW_CONFIDENCE_OVERLAP, maintainerEvidence, verifyEvidence } from "./verify-evidence.js";
 
 export interface SynthesizeDeps {
   provider: ModelProvider;
@@ -216,7 +215,7 @@ export async function synthesize(
     // gossip from a single PR thread.
     // A code-only rule that merged with a maintainer's carries the maintainer rule's
     // statement (dedupe.ts), so it is checked like any other.
-    const fromCode = rule.syntheticScore !== undefined && maintainerEvidence(rule.evidence).length === 0;
+    const fromCode = rule.syntheticScore !== undefined && maintainerEvidence(rule).length === 0;
     if (!fromCode && failsRecurrenceFloor(rule.evidence)) {
       dropped.push({ ...record, droppedReason: "recurrence-floor" });
       continue;
@@ -239,8 +238,8 @@ export async function synthesize(
 
   // The doc gets the best-ranked output.maxRules rules; the rest stay in the provenance
   // sidecar (issue #29). planDoc only ever sees the slice, so no section can name a rule
-  // past the cut. It may still leave out a rule it was given (omitted by the model with a
-  // low score, or over the line budget), so renderedTier comes from the final plan.
+  // past the cut. It may still leave out a rule it was given (over the line budget), so
+  // renderedTier comes from the final plan.
   const plan = await planDoc(rules.slice(0, config.output.maxRules), config.intent, patterns.areas, provider, warnings);
   const planned = new Set(plan.sections.flatMap((s) => s.ruleIds));
   const tiered: RuleRecord[] = rules.map((r) => ({ ...r, renderedTier: planned.has(r.id) ? "full" : "sidecar" }));

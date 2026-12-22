@@ -6,10 +6,11 @@ import { inBatches } from "./batch.js";
 import type { PatternsModel } from "../schemas/patterns-model.js";
 import type { EvidenceRecord, Verdict } from "../schemas/provenance.js";
 import { MONTH_MS } from "../util/time.js";
-import { HIGH_AUTHORITY, maintainerEvidence } from "./authority.js";
+import { HIGH_AUTHORITY } from "./authority.js";
 import type { Cluster } from "./cluster.js";
 import { scoreRule } from "./score.js";
 import { UNTRUSTED_DATA_RULE, untrustedFence } from "../util/untrusted.js";
+import { maintainerEvidence } from "./verify-evidence.js";
 
 export type ReconciledRule = Omit<Cluster, "id"> & {
   id: number | string;
@@ -186,8 +187,8 @@ export async function reconcileClusters(
 
     // Outsiders can't contest or outvote a maintainer: when only one side has maintainer
     // evidence, the other one loses, however many PRs repeat it.
-    const trustedA = maintainerEvidence(ruleA.evidence);
-    const trustedB = maintainerEvidence(ruleB.evidence);
+    const trustedA = maintainerEvidence(ruleA);
+    const trustedB = maintainerEvidence(ruleB);
     if (trustedA.length > 0 !== trustedB.length > 0) {
       const loser = trustedA.length > 0 ? ruleB : ruleA;
       if (loser.verdict !== "contested") loser.verdict = "trending-away";

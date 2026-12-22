@@ -1,10 +1,10 @@
 import { z } from "zod";
 import { BudgetExceededError, OutputTruncatedError, type ModelProvider } from "../model/provider.js";
-import { maintainerEvidence } from "./authority.js";
 import { inBatches } from "./batch.js";
 import type { EvidenceRecord } from "../schemas/provenance.js";
 import type { ReconciledRule } from "./reconcile.js";
 import { UNTRUSTED_DATA_RULE, untrustedFence } from "../util/untrusted.js";
+import { maintainerEvidence } from "./verify-evidence.js";
 
 // v0.3 Task 3: clustering runs per category bucket (cluster.ts's CATEGORIES loop), so
 // two rules stating the same underlying norm from different buckets (e.g. a
@@ -91,7 +91,7 @@ function mergeEvidence(members: ReconciledRule[]): EvidenceRecord[] {
 // ahead of outsider-only rules (rankOf in score.ts), so its text must come from there too.
 function pickKeptMember(members: ReconciledRule[]): ReconciledRule {
   return [...members].sort((a, b) => {
-    const byMaintainers = maintainerEvidence(b.evidence).length - maintainerEvidence(a.evidence).length;
+    const byMaintainers = maintainerEvidence(b).length - maintainerEvidence(a).length;
     if (byMaintainers !== 0) return byMaintainers;
     const byCode = Number(b.syntheticScore !== undefined) - Number(a.syntheticScore !== undefined);
     if (byCode !== 0) return byCode;

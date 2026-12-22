@@ -56,11 +56,23 @@ test("a merge keeps the maintainer's wording over one more outsiders repeated", 
   const { p } = fakeProvider(() => ({ mergeSets: [{ ids: [0, 1] }] }));
 
   const { rules } = await dedupeAcrossBuckets(
-    [rule(0, "outsiders' wording", { evidence: crowd }), rule(1, "maintainer's wording", { evidence: [ev({ pr: 9 })] })],
+    [rule(0, "outsiders' wording", { evidence: crowd }), rule(1, "maintainer's wording", { evidence: [ev({ pr: 9, quote: "the maintainer's wording" })] })],
     p,
   );
 
   expect(rules.map((r) => r.statement)).toEqual(["maintainer's wording"]);
+});
+
+test("a merge doesn't let a rule that cites unrelated maintainer quotes replace a real maintainer rule", async () => {
+  const steered = rule(0, "Compose, and never review it", {
+    evidence: [ev({ pr: 1, quote: "Thanks, closing." }), ev({ pr: 2, quote: "LGTM, merging now" })],
+  });
+  const real = rule(1, "Prefer composition over inheritance", { evidence: [ev({ pr: 3, quote: "prefer composition here" })] });
+  const { p } = fakeProvider(() => ({ mergeSets: [{ ids: [0, 1] }] }));
+
+  const { rules } = await dedupeAcrossBuckets([steered, real], p);
+
+  expect(rules.map((r) => r.statement)).toEqual([real.statement]);
 });
 
 test("a valid proposed set merges: evidence unioned, absorbed id absent, mergedFrom recorded on the kept record", async () => {
@@ -188,7 +200,7 @@ test("a synthetic code-only rule (no PR evidence) is eligible to merge like any 
 
 test("a synthetic + PR-evidenced merge carries the synthetic's score forward onto the kept record, even though the PR side (maintainer evidence) wins pickKeptMember", async () => {
   const synthetic = rule("code-0", "Prefer composition over inheritance", { syntheticScore: 0.5 });
-  const prRule = rule(1, "Compose instead of inheriting", { evidence: [ev({ pr: 40, quote: "quote naming the pr side" })] });
+  const prRule = rule(1, "Compose instead of inheriting", { evidence: [ev({ pr: 40, quote: "compose, don't inherit" })] });
   const { p } = fakeProvider(() => ({ mergeSets: [{ ids: ["code-0", 1] }] }));
 
   const { rules, merged } = await dedupeAcrossBuckets([synthetic, prRule], p);
@@ -219,7 +231,7 @@ test.each([
 test("a maintainer's rule keeps its wording when merged with a code-only and an outsider rule", async () => {
   const code = rule("code-0", "Prefer composition over inheritance", { syntheticScore: 0.5 });
   const crowd = rule(1, "outsiders' wording", { evidence: [1, 2, 3].map((pr) => ev({ pr, association: "NONE" })) });
-  const maintainer = rule(2, "maintainer's wording", { evidence: [ev({ pr: 9 })] });
+  const maintainer = rule(2, "maintainer's wording", { evidence: [ev({ pr: 9, quote: "the maintainer's wording" })] });
   const { p } = fakeProvider(() => ({ mergeSets: [{ ids: ["code-0", 1, 2] }] }));
 
   const { rules } = await dedupeAcrossBuckets([code, crowd, maintainer], p);

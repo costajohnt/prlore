@@ -160,3 +160,15 @@ export function isLowConfidence(statement: string, evidence: EvidenceRecord[]): 
     (e) => authorityRank(e.association) === top && lexicalOverlap(statement, e.quote) >= LOW_CONFIDENCE_OVERLAP,
   );
 }
+
+// Anyone can comment on a public repo, so how often outsiders repeat something must not
+// decide which rule wins. A maintainer's quote counts for a rule only when it supports the
+// statement by the same bar as isLowConfidence: PR text can steer the model into citing
+// "Thanks, closing." for a rule no maintainer stated. Whoever opened the PR doesn't matter:
+// with --author, a maintainer's comment on the user's own PR counts here like any other.
+export function maintainerEvidence(rule: { statement: string; evidence: EvidenceRecord[] }): EvidenceRecord[] {
+  return rule.evidence.filter(
+    (e) =>
+      e.verified && HIGH_AUTHORITY.has(e.association) && lexicalOverlap(rule.statement, e.quote) >= LOW_CONFIDENCE_OVERLAP,
+  );
+}

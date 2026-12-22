@@ -1,6 +1,7 @@
 import type { EvidenceRecord, Generality, Verdict } from "../schemas/provenance.js";
 import { MONTH_MS } from "../util/time.js";
-import { HIGH_AUTHORITY, maintainerEvidence } from "./authority.js";
+import { HIGH_AUTHORITY } from "./authority.js";
+import { maintainerEvidence } from "./verify-evidence.js";
 
 export const SCORING = {
   authority: { high: 1, contributor: 0.5, driveBy: 0.25 },
@@ -78,7 +79,7 @@ export const RECURRENCE_FLOOR_MIN_PRS = 2;
 // way past the floor.
 export function failsRecurrenceFloor(evidence: EvidenceRecord[]): boolean {
   const distinctPrs = new Set(evidence.filter((e) => e.verified).map((e) => e.pr)).size;
-  const hasMaintainerEvidence = maintainerEvidence(evidence).length > 0;
+  const hasMaintainerEvidence = evidence.some((e) => e.verified && HIGH_AUTHORITY.has(e.association));
   return distinctPrs < RECURRENCE_FLOOR_MIN_PRS && !hasMaintainerEvidence;
 }
 
@@ -123,10 +124,10 @@ export function scoreRule(evidence: EvidenceRecord[], verdict: Verdict, now: num
 //   - Among them only the maintainers' own evidence counts, raised by the number of
 //     distinct PRs and maintainers. A rule from one of each ranks at its plain score.
 export function rankOf(
-  rule: { evidence: EvidenceRecord[]; verdict: Verdict; generality?: Generality; syntheticScore?: number },
+  rule: { statement: string; evidence: EvidenceRecord[]; verdict: Verdict; generality?: Generality; syntheticScore?: number },
   now: number,
 ): number {
-  const trusted = maintainerEvidence(rule.evidence);
+  const trusted = maintainerEvidence(rule);
   if (trusted.length === 0) {
     // An outsider-only score is at most 0.5 (contributor authority), so 1 is above them all.
     return rule.syntheticScore === undefined

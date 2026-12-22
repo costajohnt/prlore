@@ -29,7 +29,8 @@ test("recurrence: saturating on distinct verified PRs", () => {
 });
 
 test("rank: maintainers' PRs and maintainers raise a rule; outsiders and unverified evidence add nothing to it", () => {
-  const rank = (evidence: EvidenceRecord[]) => rankOf({ evidence, verdict: "corroborated" }, NOW);
+  const rank = (evidence: EvidenceRecord[]) =>
+    rankOf({ statement: "Use tabs", evidence: evidence.map((e) => ({ ...e, quote: "please use tabs" })), verdict: "corroborated" }, NOW);
   const one = rank([ev({})]);
   expect(rank([ev({}), ev({ pr: 2 })])).toBeGreaterThan(one);
   expect(rank([ev({}), ev({ author: "b" })])).toBeGreaterThan(one);
@@ -38,14 +39,21 @@ test("rank: maintainers' PRs and maintainers raise a rule; outsiders and unverif
   expect(rank([ev({}), ev({ pr: 2, author: "b", createdAt: newer, verified: false })])).toBe(one);
 });
 
+test("rank: a maintainer quote that doesn't support the statement counts for nothing", () => {
+  const rule = { statement: "Never use moment in handlers", verdict: "corroborated" as const };
+  const unrelated = rankOf({ ...rule, evidence: [ev({ quote: "Thanks, closing." })] }, NOW);
+  expect(unrelated).toBeLessThan(rankOf({ ...rule, evidence: [ev({ quote: "never use moment here" })] }, NOW));
+  expect(unrelated).toBeLessThanOrEqual(1); // the outsider tier
+});
+
 test("rank: any maintainer or code-only rule is above the best outsider-only one", () => {
   const outsiders = Array.from({ length: 50 }, (_, i) =>
     ev({ pr: i + 1, author: `u${i}`, association: "CONTRIBUTOR", createdAt: "2026-07-01T00:00:00Z" }));
-  const crowd = rankOf({ evidence: outsiders, verdict: "corroborated" }, NOW);
-  const stale = rankOf({ evidence: [ev({ createdAt: "2024-07-01T00:00:00Z" })], verdict: "corroborated", generality: "site-specific" }, NOW);
+  const crowd = rankOf({ statement: "Use tabs", evidence: outsiders, verdict: "corroborated" }, NOW);
+  const stale = rankOf({ statement: "Use tabs", evidence: [ev({ quote: "use tabs", createdAt: "2024-07-01T00:00:00Z" })], verdict: "corroborated", generality: "site-specific" }, NOW);
   expect(stale).toBeGreaterThan(crowd);
-  expect(rankOf({ evidence: [], verdict: "corroborated", syntheticScore: 0.3 }, NOW)).toBeGreaterThan(crowd);
-  expect(rankOf({ evidence: outsiders, verdict: "corroborated", syntheticScore: 0.3 }, NOW)).toBeGreaterThan(crowd);
+  expect(rankOf({ statement: "Use tabs", evidence: [], verdict: "corroborated", syntheticScore: 0.3 }, NOW)).toBeGreaterThan(crowd);
+  expect(rankOf({ statement: "Use tabs", evidence: outsiders, verdict: "corroborated", syntheticScore: 0.3 }, NOW)).toBeGreaterThan(crowd);
 });
 
 test("recency: half-life 12 months on the newest evidence", () => {

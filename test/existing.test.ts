@@ -18,8 +18,8 @@ test.each([
   ["case, bullets and emphasis", "* **user-facing** messages go in `messages.properties`", RULE],
   ["a sentence inside a wrapped paragraph", "We localize. User-facing messages\ngo in messages.properties. Ask first.", RULE],
   ["a bullet copied from a prlore doc", `- **${sanitize(RULE)}** \u2014 so they can be translated _(#12, #40)_`, RULE],
-  ["a different negation word", "Don\u2019t log request bodies in handlers", "Never log request bodies in handlers"],
-  ["one extra word", "Run the full unit test suite before merging", "Run the unit test suite before merging"],
+  ["a heading and a curly apostrophe", "## Don\u2019t log request bodies", "Don't log request bodies"],
+  ["a copied bullet with & and a domain", `- **${sanitize("Use R&D keys from example.com")}** \u2014 shared`, "Use R&D keys from example.com"],
 ])("already stated: %s", (_name, text, statement) => {
   expect(statedIn(`# Team rules\n\nIntro.\n\n${text}\n`)(statement)).toBe(true);
 });
@@ -32,6 +32,15 @@ test.each([
   ["added exception", "Use named exports in every shared module except routes", "Use named exports in every shared module"],
   ["narrower", "Write tests for billing endpoints under src/billing", "Write tests"],
   ["words spread over two bullets", "- Messages are user-facing\n- Go in messages.properties", RULE],
+  ["negation moved", "Don't use moment, use dayjs", "Use moment, not dayjs"],
+  ["a verb that reverses it", "Use default exports in components", "Stop using default exports in components"],
+  ["< and >", "Keep lines > 100", "Keep lines < 100"],
+  ["broader", "Use default exports in components", "Use default exports in legacy components"],
+  ["http and https", "Use http for links", "Use https for links"],
+  ["C and C#", "Use C for new tools", "Use C# for new tools"],
+  ["case that carries meaning", "Use Button, not button", "Use button, not Button"],
+  ["a dash that reverses it", "Use default exports \u2014 never in components", "Use default exports"],
+  ["commented out", "<!--\n- Use default exports\n-->", "Use default exports"],
   ["empty file", "", RULE],
 ])("not already stated: %s", (_name, text, statement) => {
   expect(statedIn(text)(statement)).toBe(false);
@@ -198,4 +207,26 @@ test("maintainer comments on the user's own PRs count, as in an --author run", a
   ]);
 
   expect(provenance.rules.map((r) => r.statement)).toEqual([RULE, OTHER, "Name branches after the ticket"]);
+});
+
+test("a maintainer rule the plan model leaves out still gets a free slot in the doc", async () => {
+  const { candidates, prs } = corpus([{ statement: RULE, by: ["ann"] }, { statement: OTHER, by: ["ann"] }]);
+  const provider: ModelProvider = {
+    spentUsd: () => 0,
+    async complete<T>({ prompt }: CompleteOptions<T>): Promise<T> {
+      if (!prompt.startsWith("intent:")) throw new Error("falls back deterministically");
+      return { title: "T", overview: "", perArea: false, sections: [{ heading: "Core", ruleIds: ["0"] }] } as T;
+    },
+  };
+
+  const { provenance } = await synthesize(
+    MineConfigSchema.parse({ repo: "acme/widgets", intent: "x" }),
+    { areas: [], patterns: [], migrations: [], meta: { languages: [], frameworks: [], tooling: [] } },
+    candidates,
+    prs,
+    { provider, repoPath: await tmp(), now: () => Date.parse("2026-07-01T00:00:00Z") },
+  );
+
+  expect(provenance.rules.map((r) => r.renderedTier)).toEqual(["full", "full"]);
+  expect(provenance.rules.every((r) => r.score < 0.5)).toBe(true);
 });

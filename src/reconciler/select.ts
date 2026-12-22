@@ -23,7 +23,6 @@ to warrant per-area sections; otherwise false. Respond with ONLY JSON matching t
 ${UNTRUSTED_DATA_RULE}`;
 
 const OTHER_CONVENTIONS_HEADING = "Other conventions";
-const RESCUE_THRESHOLD = 0.5;
 const LINE_BUDGET = 400;
 const HEADER_LINES = 6;
 const SECTION_OVERHEAD_LINES = 3;
@@ -50,8 +49,10 @@ function dropUnknownAndDuplicates(sections: DocPlanSection[], knownIds: Set<stri
   return { sections: cleaned, seen };
 }
 
+// The rules are already ranked and capped at output.maxRules, so every one the model left
+// out goes back in; trimToBudget makes any cut that is still needed.
 function rescueOmitted(sections: DocPlanSection[], rules: RuleRecord[], seen: Set<string>): DocPlanSection[] {
-  const rescued = rules.filter((r) => !seen.has(r.id) && r.score >= RESCUE_THRESHOLD);
+  const rescued = rules.filter((r) => !seen.has(r.id));
   if (rescued.length === 0) return sections;
 
   const out = sections.map((s) => ({ heading: s.heading, ruleIds: [...s.ruleIds] }));

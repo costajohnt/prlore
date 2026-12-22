@@ -388,6 +388,6 @@ script-built fixture git repo.
   already states outside prlore's block is moved to `provenance.dropped` with
   `droppedReason: "in-target-file"` and listed in the preview (`dropped (already
   in the target file):` on CLI stderr, `inTargetFile` in the MCP `preview`). The
-  match is by wording: the same content words in the same order, give or take a
-  few extra ones. A paraphrase is not recognized and stays in the doc. The file
+  match is word for word, ignoring list markers, bold, code ticks, a capital first
+  letter and the final period. A paraphrase is not recognized and stays in the doc. The file
   is compared locally and never sent to the model provider.
