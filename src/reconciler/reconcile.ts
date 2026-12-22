@@ -10,6 +10,7 @@ import { HIGH_AUTHORITY } from "./authority.js";
 import type { Cluster } from "./cluster.js";
 import { scoreRule } from "./score.js";
 import { UNTRUSTED_DATA_RULE, untrustedFence } from "../util/untrusted.js";
+import { maintainerEvidence } from "./verify-evidence.js";
 
 export type ReconciledRule = Omit<Cluster, "id"> & {
   id: number | string;
@@ -67,6 +68,19 @@ function buildPrompt(clusters: Cluster[], patterns: PatternsModel): string {
   );
   const clusterLines = clusters.map((c) => `[${c.id}] ${c.statement} (${c.polarity}, ${c.category})`);
   return [metaLine, ...areaLines, ...patternLines, ...migrationLines, "", untrustedFence()(clusterLines.join("\n"))].join("\n");
+}
+
+function citesMaintainer(rule: ReconciledRule): boolean {
+  return rule.evidence.some((e) => e.verified && HIGH_AUTHORITY.has(e.association));
+}
+
+// Marks the losing side of a conflict as fading, which usually drops it. A rule whose
+// maintainer quote doesn't support its wording ("no, Next needs this here") is left alone
+// instead: it may be a real rule, and the low-confidence check will list it for a human.
+function demote(rule: ReconciledRule): void {
+  if (rule.verdict === "contested") return;
+  if (citesMaintainer(rule) && maintainerEvidence(rule).length === 0) return;
+  rule.verdict = "trending-away";
 }
 
 function hasRecentHighAuthorityEvidence(evidence: EvidenceRecord[], now: number): boolean {
@@ -184,11 +198,22 @@ export async function reconcileClusters(
     const ruleB = ruleByClusterId.get(b);
     if (!ruleA || !ruleB) continue;
 
+    // Outsiders can't contest or outvote a maintainer: when only one side has maintainer
+    // evidence, the other one loses, however many PRs repeat it.
+    const trustedA = maintainerEvidence(ruleA);
+    const trustedB = maintainerEvidence(ruleB);
+    if (trustedA.length > 0 !== trustedB.length > 0) {
+      demote(trustedA.length > 0 ? ruleB : ruleA);
+      continue;
+    }
+
     // Contested is sticky: a side already contested (3a) must never be silently
     // resolved by the score comparison — corroborationOf(contested)=0 would make
     // it lose every pairing. Instead the conflict drags the other side in too,
     // and the already-contested side keeps its existing contestedReason.
-    if (ruleA.verdict === "contested" || ruleB.verdict === "contested") {
+    // Same when only one side cites a maintainer, in a quote that doesn't support it (one
+    // that does has won above): a human decides, not the number of outsiders.
+    if (ruleA.verdict === "contested" || ruleB.verdict === "contested" || citesMaintainer(ruleA) !== citesMaintainer(ruleB)) {
       if (ruleA.verdict !== "contested") {
         ruleA.verdict = "contested";
         ruleA.contestedReason = "conflicting guidance";
@@ -202,8 +227,8 @@ export async function reconcileClusters(
       continue;
     }
 
-    const scoreA = scoreRule(ruleA.evidence, ruleA.verdict, now(), ruleA.generality);
-    const scoreB = scoreRule(ruleB.evidence, ruleB.verdict, now(), ruleB.generality);
+    const scoreA = scoreRule(trustedA.length > 0 ? trustedA : ruleA.evidence, ruleA.verdict, now(), ruleA.generality);
+    const scoreB = scoreRule(trustedB.length > 0 ? trustedB : ruleB.evidence, ruleB.verdict, now(), ruleB.generality);
 
     if (scoreA >= CONTESTED_SCORE_THRESHOLD && scoreB >= CONTESTED_SCORE_THRESHOLD) {
       ruleA.verdict = "contested";
@@ -220,10 +245,8 @@ export async function reconcileClusters(
       ruleB.contestedReason = "conflicting guidance";
       ruleA.contestedWith = ruleB.id;
       ruleB.contestedWith = ruleA.id;
-    } else if (scoreA < scoreB) {
-      ruleA.verdict = "trending-away";
     } else {
-      ruleB.verdict = "trending-away";
+      demote(scoreA < scoreB ? ruleA : ruleB);
     }
   }
 

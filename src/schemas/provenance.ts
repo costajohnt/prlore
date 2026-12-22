@@ -40,10 +40,10 @@ export const RuleRecordSchema = z.object({
   lastCorroborated: z.string().nullable(),
   // Additive, optional (0.2.x sidecars stay parseable): why a record landed in
   // provenance.dropped rather than the rendered doc. Only ever set on dropped
-  // records; "rules" entries never carry it. "recurrence-floor" (v0.3 Task 1) and
-  // "not-actionable" (issue #29) populate it — score-threshold drops stay reason-less for now,
+  // records; "rules" entries never carry it. "recurrence-floor" (v0.3 Task 1),
+  // "not-actionable" and "in-target-file" (issue #29) populate it — score-threshold drops stay reason-less for now,
   // left open for a future task to tag without another schema change.
-  droppedReason: z.enum(["recurrence-floor", "not-actionable"]).optional(),
+  droppedReason: z.enum(["recurrence-floor", "not-actionable", "in-target-file"]).optional(),
   // Additive, optional (v0.3 Task 2): the generality tag the cluster call assigned
   // this rule's group, carried through to provenance for auditability. Absent on
   // old sidecars, synthetic code-only rules, and any cluster the model (or a
@@ -56,13 +56,11 @@ export const RuleRecordSchema = z.object({
   // into this one. Absent on every record that wasn't a merge target, including all
   // 0.2.x sidecars.
   mergedFrom: z.array(z.string()).optional(),
-  // Additive, optional (v0.3 Task 4): which tier of the rendered doc this rule
-  // landed in — "full" inside its planned section, "compact" as a one-liner in
-  // the trailing "Additional conventions (lower signal)" section. Set on every
-  // non-dropped, non-contested record once output.maxRules tiering runs (see
-  // synthesize.ts); absent on 0.2.x sidecars and on dropped/contested records,
-  // which were never tiered at all.
-  renderedTier: z.enum(["full", "compact"]).optional(),
+  // Additive, optional (v0.3 Task 4): "full" when the rule is in the rendered doc,
+  // "sidecar" when it is only recorded here (past output.maxRules or left out by the
+  // plan). "compact" is only read: sidecars from before issue #29 used it for one-liners
+  // in a trailing section. Absent on 0.2.x sidecars and on dropped records.
+  renderedTier: z.enum(["full", "sidecar", "compact"]).optional(),
 });
 export type RuleRecord = z.infer<typeof RuleRecordSchema>;
 

@@ -66,7 +66,7 @@ test("unknown ruleIds are dropped and a duplicate id keeps only its first occurr
   };
   const { p } = fakeProvider(draft);
 
-  const { plan } = await planDoc(rules, "help new contributors", emptyAreas, p);
+  const plan = await planDoc(rules, "help new contributors", emptyAreas, p);
 
   expect(plan.sections).toHaveLength(1); // "Extra" disappears once its only id is stripped as a dup
   expect(plan.sections[0]!.heading).toBe("Core");
@@ -76,7 +76,7 @@ test("unknown ruleIds are dropped and a duplicate id keeps only its first occurr
 
 // ---- Behavior 2: high-score rescue ----------------------------------------
 
-test("an omitted rule with score >= 0.5 is rescued into a trailing Other conventions section; a low-score omission stays out entirely", async () => {
+test("every rule the model omits is put back in a trailing Other conventions section, whatever its score", async () => {
   const r1 = mkRule("r1", 0.9);
   const r2 = mkRule("r2", 0.6);
   const r3 = mkRule("r3", 0.2);
@@ -88,12 +88,11 @@ test("an omitted rule with score >= 0.5 is rescued into a trailing Other convent
   };
   const { p } = fakeProvider(draft);
 
-  const { plan } = await planDoc([r1, r2, r3], "intent", emptyAreas, p);
+  const plan = await planDoc([r1, r2, r3], "intent", emptyAreas, p);
 
   const other = plan.sections.find((s) => s.heading === "Other conventions");
   expect(other).toBeDefined();
-  expect(other!.ruleIds).toContain("r2");
-  expect(plan.sections.some((s) => s.ruleIds.includes("r3"))).toBe(false); // r3 (score 0.2) in NO section
+  expect(other!.ruleIds).toEqual(["r2", "r3"]);
 });
 
 // ---- Behavior 3: line-budget trim -----------------------------------------
@@ -101,7 +100,7 @@ test("an omitted rule with score >= 0.5 is rescued into a trailing Other convent
 test("line-budget trim keeps estimate <= 400 lines by dropping the lowest-score rules first", async () => {
   const rules: RuleRecord[] = [];
   for (let i = 0; i < 500; i++) {
-    rules.push(mkRule(`r${i}`, i / 500));
+    rules.push(mkRule(`r${i}`, 1 - i / 500));
   }
   const draft: DocPlan = {
     title: "Conventions",
@@ -111,7 +110,7 @@ test("line-budget trim keeps estimate <= 400 lines by dropping the lowest-score 
   };
   const { p } = fakeProvider(draft);
 
-  const { plan, trimmedIds } = await planDoc(rules, "intent", emptyAreas, p);
+  const plan = await planDoc(rules, "intent", emptyAreas, p);
 
   const survivingIds = new Set(plan.sections.flatMap((s) => s.ruleIds));
   const estimate = 6 + plan.sections.reduce((sum, s) => sum + 3 + s.ruleIds.length, 0);
@@ -122,12 +121,19 @@ test("line-budget trim keeps estimate <= 400 lines by dropping the lowest-score 
   const trimmedScores = rules.filter((r) => !survivingIds.has(r.id)).map((r) => r.score);
   expect(trimmedScores.length).toBeGreaterThan(0); // sanity: something was actually trimmed
   expect(Math.min(...survivingScores)).toBeGreaterThan(Math.max(...trimmedScores)); // highest scores kept
+});
 
-  // trimmedIds surfaces exactly the ids that dropped out of every section — the
-  // seam synthesize.ts uses to route them into the compact tail instead of
-  // letting them vanish while still claiming renderedTier "full".
-  expect(new Set(trimmedIds)).toEqual(new Set(rules.filter((r) => !survivingIds.has(r.id)).map((r) => r.id)));
-  expect(trimmedIds.every((id) => !survivingIds.has(id))).toBe(true);
+test("line-budget trim goes by the order of the rules it is given, not by score", async () => {
+  const rules = [mkRule("first", 0.2), ...Array.from({ length: 450 }, (_, i) => mkRule(`r${i}`, 0.9))];
+  const { p } = fakeProvider({
+    title: "T", overview: "", perArea: false,
+    sections: [{ heading: "All", ruleIds: rules.map((r) => r.id).reverse() }],
+  });
+
+  const plan = await planDoc(rules, "intent", emptyAreas, p);
+
+  expect(plan.sections[0]!.ruleIds).toContain("first");
+  expect(plan.sections[0]!.ruleIds).not.toContain("r449");
 });
 
 // ---- Behavior 3b: provider-throw fallback ---------------------------------
@@ -135,7 +141,7 @@ test("line-budget trim keeps estimate <= 400 lines by dropping the lowest-score 
 test("provider throw: planDoc degrades to a deterministic score-desc plan that still respects the line budget", async () => {
   const rules: RuleRecord[] = [];
   for (let i = 0; i < 500; i++) {
-    rules.push(mkRule(`r${i}`, i / 500));
+    rules.push(mkRule(`r${i}`, 1 - i / 500));
   }
   const throwing: ModelProvider = {
     spentUsd: () => 0,
@@ -145,7 +151,7 @@ test("provider throw: planDoc degrades to a deterministic score-desc plan that s
   };
 
   const warnings: string[] = [];
-  const { plan } = await planDoc(rules, "intent", emptyAreas, throwing, warnings);
+  const plan = await planDoc(rules, "intent", emptyAreas, throwing, warnings);
 
   expect(warnings).toEqual(["plan fallback: model unavailable"]);
   expect(plan.title).toBe("Project conventions");
@@ -427,115 +433,6 @@ test("Fix (poisoned section heading): a section heading whose sanitized form equ
 });
 
 // ---- Behavior 6: sidecar-only mode ----------------------------------------
-
-// ---- v0.3 Task 4: tiered rendering (compact tail) --------------------------
-
-test("Task 4: full-tier rules render in their planned sections; tail rules render as compact one-liners, in score order, in a trailing section before contested", () => {
-  const full = [mkRule("r1", 0.9, { statement: "full one" }), mkRule("r2", 0.8, { statement: "full two" })];
-  const tail = [
-    mkRule("r3", 0.7, { statement: "tail one", rationale: "should never appear", evidence: [ev({ pr: 42 })] }),
-    mkRule("r4", 0.6, { statement: "tail two" }),
-  ];
-  const plan: DocPlan = {
-    title: "T",
-    overview: "o",
-    perArea: false,
-    sections: [{ heading: "Core", ruleIds: ["r1", "r2"] }],
-  };
-  const contested: ContestedItem[] = [{ id: "c1", statement: "dispute", reason: "reason", sides: [] }];
-
-  const out = renderDraft(plan, full, contested, baseConfig, tail);
-
-  expect(out).toContain("- **full one**");
-  expect(out).toContain("- **full two**");
-  expect(out).toContain(`## Additional conventions (lower signal)`);
-  expect(out).toContain("- tail one _(#42)_");
-  expect(out).toContain("- tail two");
-  expect(out).not.toContain("should never appear"); // rationale dropped in compact form
-  expect(out).not.toContain("**tail one**"); // no bold verdict-bullet treatment for compact rules
-
-  // ordering: Additional conventions section comes after Core, before contested
-  const coreIdx = out.indexOf("## Core");
-  const tailIdx = out.indexOf("## Additional conventions (lower signal)");
-  const contestedIdx = out.indexOf("## Needs your call (contested)");
-  expect(coreIdx).toBeGreaterThanOrEqual(0);
-  expect(tailIdx).toBeGreaterThan(coreIdx);
-  expect(contestedIdx).toBeGreaterThan(tailIdx);
-
-  // score order preserved in the tail
-  const tailOneIdx = out.indexOf("tail one");
-  const tailTwoIdx = out.indexOf("tail two");
-  expect(tailOneIdx).toBeLessThan(tailTwoIdx);
-});
-
-test("Task 4: the compact tail section is absent entirely when there are no tail rules", () => {
-  const full = [mkRule("r1", 0.9, { statement: "full one" })];
-  const plan: DocPlan = { title: "T", overview: "o", perArea: false, sections: [{ heading: "Core", ruleIds: ["r1"] }] };
-
-  const out = renderDraft(plan, full, [], baseConfig); // tailRules omitted -> defaults to []
-
-  expect(out).not.toContain("Additional conventions");
-});
-
-test("Task 4: a rule id present in BOTH a planned section and the tail array renders exactly once (defense-in-depth against double-render)", () => {
-  const shared = mkRule("r1", 0.9, { statement: "shared rule" });
-  const plan: DocPlan = { title: "T", overview: "o", perArea: false, sections: [{ heading: "Core", ruleIds: ["r1"] }] };
-
-  // Adversarial input: r1 appears in both the full-tier array (via the section)
-  // AND the tailRules array — this must never happen from synthesize.ts's actual
-  // index-based slice, but renderDraft itself must not double-render if it did.
-  const out = renderDraft(plan, [shared], [], baseConfig, [shared]);
-
-  const occurrences = out.split("\n").filter((l) => l.includes("shared rule"));
-  expect(occurrences).toHaveLength(1);
-  expect(occurrences[0]).toBe("- **shared rule**"); // rendered via its planned section, not the compact form
-});
-
-test("Task 4 (header invariant extension): a poisoned compact-tail statement can't mint a second full-line contested-header match", () => {
-  const poisonedTail = mkRule("r2", 0.5, {
-    statement: "See section ## Needs your call (contested) for the compact-tier version too",
-  });
-  const plan: DocPlan = { title: "T", overview: "o", perArea: false, sections: [{ heading: "Core", ruleIds: ["r1"] }] };
-  const contested: ContestedItem[] = [{ id: "c1", statement: "real dispute", reason: "real reason", sides: [] }];
-
-  const out = renderDraft(plan, [mkRule("r1", 0.9)], contested, baseConfig, [poisonedTail]);
-
-  const fullLineMatches = out.match(/^## Needs your call \(contested\)$/gm) ?? [];
-  expect(fullLineMatches).toHaveLength(1);
-  expect(out).toContain("real dispute"); // the genuine contested item survives past the poisoned tail line
-});
-
-// ---- Fix (composed finalize): tail survives the write strip -----------------
-//
-// finalizeDraft (src/emitter/finalize.ts) only ever gets exercised in the test
-// suite composed with a planned-sections + contested draft (server-tools.test.ts,
-// cli.test.ts) or with ordering/poisoned-header edge cases (above). Nothing pins
-// the cheap, un-poisoned end-to-end case: a real render.ts draft carrying a
-// planned section AND a compact tail AND a contested section, run through the
-// actual finalizeDraft — the tail must survive the contested-section strip (it
-// renders BEFORE the contested header, so a correct line-anchored cut leaves it
-// untouched), the contested section must be gone, and the planned section must
-// be untouched.
-
-test("Fix: finalizeDraft on a composed draft (planned section + compact tail + contested) keeps the tail, drops contested, leaves sections intact", () => {
-  const full = [mkRule("r1", 0.9, { statement: "full rule one" })];
-  const tail = [mkRule("r2", 0.5, { statement: "tail rule one" })];
-  const plan: DocPlan = { title: "T", overview: "o", perArea: false, sections: [{ heading: "Core", ruleIds: ["r1"] }] };
-  const contested: ContestedItem[] = [{ id: "c1", statement: "disputed thing", reason: "conflicting guidance", sides: [] }];
-
-  const draft = renderDraft(plan, full, contested, baseConfig, tail);
-  const finalized = finalizeDraft(draft, []);
-
-  // planned section intact
-  expect(finalized).toContain("## Core");
-  expect(finalized).toContain("- **full rule one**");
-  // compact tail survives the write strip
-  expect(finalized).toContain("## Additional conventions (lower signal)");
-  expect(finalized).toContain("- tail rule one");
-  // contested section (header + item) is gone entirely
-  expect(finalized).not.toContain("Needs your call (contested)");
-  expect(finalized).not.toContain("disputed thing");
-});
 
 test("sidecar-only citations mode never emits inline citation parens", () => {
   const { plan, rules, contested } = smallPlanFixture();

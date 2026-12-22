@@ -18,11 +18,12 @@ import { loadCheckpoint, saveCheckpoint } from "../state/checkpoint.js";
 import { isActionable } from "./actionable.js";
 import { clusterCandidates, MAX_CLUSTER_LEVELS } from "./cluster.js";
 import { dedupeAcrossBuckets } from "./dedupe.js";
+import { readHumanText, statedIn } from "./existing.js";
 import { mergeCodeOnlyPatterns, reconcileClusters, type ReconciledRule } from "./reconcile.js";
 import { renderDraft } from "./render.js";
-import { authorityOf, failsRecurrenceFloor, INCLUDE_THRESHOLD, recurrenceOf, scoreRule } from "./score.js";
+import { authorityOf, failsRecurrenceFloor, INCLUDE_THRESHOLD, rankOf, recurrenceOf, scoreRule } from "./score.js";
 import { planDoc } from "./select.js";
-import { isLowConfidence, LOW_CONFIDENCE_OVERLAP, verifyEvidence } from "./verify-evidence.js";
+import { isLowConfidence, LOW_CONFIDENCE_OVERLAP, maintainerEvidence, verifyEvidence } from "./verify-evidence.js";
 
 export interface SynthesizeDeps {
   provider: ModelProvider;
@@ -72,11 +73,30 @@ function toRuleRecord(rule: ReconciledRule, nowMs: number): RuleRecord {
   };
 }
 
-// Evidence-strength tie-break used ONLY to pick which side's statement leads a
-// merged pair item: scoreRule can't be used here because corroborationOf("contested")
-// is 0, so both sides would always score 0 and the comparison would be meaningless.
-function evidenceStrength(rule: ReconciledRule): number {
-  return authorityOf(rule.evidence) * recurrenceOf(rule.evidence);
+// Picks which side's statement leads a merged pair item: one its quotes support before one
+// they don't, then one a maintainer supports, then raw evidence strength. scoreRule can't be
+// used here because corroborationOf("contested") is 0, so both sides would always score 0.
+function leadStrength(rule: ReconciledRule): number {
+  return (
+    (sideWarning(rule) ? 0 : 4) +
+    (maintainerEvidence(rule).length > 0 ? 2 : 0) +
+    authorityOf(rule.evidence) * recurrenceOf(rule.evidence)
+  );
+}
+
+function lowConfidenceReason(words: string): string {
+  return `low confidence: under ${LOW_CONFIDENCE_OVERLAP * 100}% of ${words} appear in the reviewer quote it cites; check the PRs before keeping it`;
+}
+
+// isLowConfidence leaves a rule with no verified quote to the score threshold, which a
+// contested pair never reaches, so that case is named here.
+function sideWarning(rule: ReconciledRule): string | undefined {
+  if (!rule.evidence.some((e) => e.verified)) {
+    return `low confidence: no quote cited for "${rule.statement}" was found in its PRs; check them before keeping it`;
+  }
+  return isLowConfidence(rule.statement, rule.evidence)
+    ? lowConfidenceReason(`the words in "${rule.statement}"`)
+    : undefined;
 }
 
 function contestedSide(rule: ReconciledRule): { statement: string; evidence: EvidenceRecord[] } {
@@ -87,7 +107,7 @@ function contestedSide(rule: ReconciledRule): { statement: string; evidence: Evi
 // id = the two rule ids joined "+", lower first, for a deterministic stable key.
 function pairedContestedItem(a: ReconciledRule, b: ReconciledRule): ContestedItem {
   const [lo, hi] = a.id < b.id ? [a, b] : [b, a];
-  const leader = evidenceStrength(a) >= evidenceStrength(b) ? a : b;
+  const leader = leadStrength(a) >= leadStrength(b) ? a : b;
   // Prefer whichever side carries a specific reason (e.g. a 3a-origin "recent
   // maintainer guidance..." reason) over the generic 3b "conflicting guidance".
   const reason =
@@ -96,11 +116,14 @@ function pairedContestedItem(a: ReconciledRule, b: ReconciledRule): ContestedIte
     a.contestedReason ||
     b.contestedReason ||
     "contested";
+  // The reason names the side, since the CLI prints only the leading statement.
+  const warnings = [a, b].map(sideWarning).filter((w) => w !== undefined);
   return {
     id: `${String(lo.id)}+${String(hi.id)}`,
     statement: leader.statement,
-    reason,
+    reason: [reason, ...warnings].join("; "),
     sides: [contestedSide(a), contestedSide(b)],
+    ...(warnings.length > 0 ? { lowConfidence: true as const } : {}),
   };
 }
 
@@ -128,7 +151,7 @@ function lowConfidenceItem(rule: ReconciledRule): ContestedItem {
   return {
     id: String(rule.id),
     statement: rule.statement,
-    reason: `low confidence: under ${LOW_CONFIDENCE_OVERLAP * 100}% of its words appear in the reviewer quote it cites; check the PRs before keeping it`,
+    reason: lowConfidenceReason("its words"),
     sides: [contestedSide(rule)],
     lowConfidence: true,
   };
@@ -177,11 +200,20 @@ export async function synthesize(
   const { rules: deduped, warning: dedupeWarning } = await dedupeAcrossBuckets(merged, provider);
   if (dedupeWarning) warnings.push(dedupeWarning);
 
+  let humanText = "";
+  try {
+    humanText = await readHumanText(repoPath, config.output.target, config.output.file);
+  } catch (err) {
+    warnings.push(`rules were not checked against the target file: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const alreadyStated = statedIn(humanText);
+
   // Three-way disjoint split: contested first (its corroboration weight is 0, so it
   // would otherwise always land in `dropped`), then the score threshold.
   const contested: ContestedItem[] = [];
   const rules: RuleRecord[] = [];
   const dropped: RuleRecord[] = [];
+  const rankById = new Map<string, number>();
   const contestedById = new Map(deduped.filter((r) => r.verdict === "contested").map((r) => [r.id, r]));
   const consumed = new Set<ReconciledRule["id"]>();
   for (const rule of deduped) {
@@ -203,64 +235,44 @@ export async function synthesize(
     // v0.3 Task 1): synthetic code-only rules (mergeCodeOnlyPatterns — no PR evidence
     // at all) are exempt, since they're probe-verified against the codebase, not
     // gossip from a single PR thread.
-    if (rule.syntheticScore === undefined && failsRecurrenceFloor(rule.evidence)) {
+    // A code-only rule that merged with a maintainer's carries the maintainer rule's
+    // statement (dedupe.ts), so it is checked like any other.
+    const fromCode = rule.syntheticScore !== undefined && maintainerEvidence(rule).length === 0;
+    if (!fromCode && failsRecurrenceFloor(rule.evidence)) {
       dropped.push({ ...record, droppedReason: "recurrence-floor" });
       continue;
     }
     // Synthetic code-only rules are exempt here too: they describe a pattern found in the code.
-    if (rule.syntheticScore === undefined && !isActionable(rule.statement)) {
+    if (!fromCode && !isActionable(rule.statement)) {
       dropped.push({ ...record, droppedReason: "not-actionable" });
       continue;
     }
     if (record.score < INCLUDE_THRESHOLD) dropped.push(record);
-    else if (rule.syntheticScore === undefined && isLowConfidence(rule.statement, rule.evidence)) {
+    else if (alreadyStated(rule.statement)) dropped.push({ ...record, droppedReason: "in-target-file" });
+    else if (!fromCode && isLowConfidence(rule.statement, rule.evidence)) {
       contested.push(lowConfidenceItem(rule));
-    } else rules.push(record);
+    } else {
+      rules.push(record);
+      rankById.set(record.id, rankOf(rule, now()));
+    }
   }
-  rules.sort((a, b) => b.score - a.score);
+  rules.sort((a, b) => rankById.get(b.id)! - rankById.get(a.id)!);
 
-  // v0.3 Task 4: tiered rendering. `rules` is already score-desc sorted, so the
-  // top output.maxRules is a plain index slice — a structural partition, not a
-  // filter, which is what keeps "a rule is either in a section or the tail,
-  // never both" true by construction rather than by a runtime check. planDoc
-  // (and therefore every planned section) only ever sees the full-tier slice:
-  // feeding it every rule and demoting the overflow afterward would let a
-  // section legitimately reference a rule this pass then wants in the compact
-  // tail, so the cut has to happen BEFORE planning, not after. The tail bypasses
-  // planning entirely and renders as compact one-liners (see render.ts).
-  const maxRules = config.output.maxRules;
-  const tiered: RuleRecord[] = rules.map((r, i) => ({
-    ...r,
-    renderedTier: i < maxRules ? "full" : "compact",
-  }));
-  const fullRules = tiered.filter((r) => r.renderedTier === "full");
-  const tailRules = tiered.filter((r) => r.renderedTier === "compact");
+  // The doc gets the best-ranked output.maxRules rules; the rest stay in the provenance
+  // sidecar (issue #29). planDoc only ever sees the slice, so no section can name a rule
+  // past the cut. It may still leave out a rule it was given (over the line budget), so
+  // renderedTier comes from the final plan.
+  const plan = await planDoc(rules.slice(0, config.output.maxRules), config.intent, patterns.areas, provider, warnings);
+  const planned = new Set(plan.sections.flatMap((s) => s.ruleIds));
+  const tiered: RuleRecord[] = rules.map((r) => ({ ...r, renderedTier: planned.has(r.id) ? "full" : "sidecar" }));
 
-  const { plan, trimmedIds } = await planDoc(fullRules, config.intent, patterns.areas, provider, warnings);
-
-  // Fix (renderedTier must match reality): select.ts's enforce()/trimToBudget can
-  // silently drop full-tier rules from every planned section to hit its own
-  // 400-line budget — a cap wholly separate from output.maxRules, and one a large
-  // "no cap" maxRules (per the README) re-arms on a big corpus. A rule cut there
-  // is still genuinely known-good content, so it's demoted to the compact tier
-  // here rather than left claiming renderedTier "full" while rendering nowhere.
-  // `tiered` stays globally score-desc sorted (built from the already-sorted
-  // `rules`), so filtering it for the new tier assignment keeps the tail in
-  // score order for free — no re-sort needed.
-  const trimmedIdSet = new Set(trimmedIds);
-  const finalTiered: RuleRecord[] = trimmedIdSet.size === 0
-    ? tiered
-    : tiered.map((r) => (trimmedIdSet.has(r.id) ? { ...r, renderedTier: "compact" } : r));
-  const finalFullRules = trimmedIdSet.size === 0 ? fullRules : finalTiered.filter((r) => r.renderedTier === "full");
-  const finalTailRules = trimmedIdSet.size === 0 ? tailRules : finalTiered.filter((r) => r.renderedTier === "compact");
-
-  const draft = renderDraft(plan, finalFullRules, contested, config, finalTailRules);
+  const draft = renderDraft(plan, tiered, contested, config);
 
   const provenance = ProvenanceSchema.parse({
     generatedAt: new Date(now()).toISOString(),
     intent: config.intent,
     ...(deps.corpus ? { corpus: deps.corpus } : {}),
-    rules: finalTiered,
+    rules: tiered,
     dropped,
     contested,
   });

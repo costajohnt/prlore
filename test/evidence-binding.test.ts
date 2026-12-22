@@ -6,7 +6,7 @@ import { expect, test } from "vitest";
 import type { CompleteOptions, ModelProvider } from "../src/model/provider.js";
 import { finalizeDraft } from "../src/emitter/finalize.js";
 import { synthesize } from "../src/reconciler/synthesize.js";
-import { isLowConfidence, lexicalOverlap, LOW_CONFIDENCE_OVERLAP } from "../src/reconciler/verify-evidence.js";
+import { isLowConfidence, lexicalOverlap, LOW_CONFIDENCE_OVERLAP, maintainerEvidence } from "../src/reconciler/verify-evidence.js";
 import type { CandidateLearning } from "../src/schemas/candidate-learning.js";
 import { MineConfigSchema } from "../src/schemas/mine-config.js";
 import type { NormalizedPr } from "../src/schemas/normalized-pr.js";
@@ -122,4 +122,10 @@ test("a rule bound to an unrelated maintainer quote is held as low-confidence, r
   const written = finalizeDraft(draft, []);
   expect(written).not.toContain("Add rule X");
   expect(written).toContain("Update the changelog on every release");
+});
+
+test("a statement without content words is never maintainer-backed, whatever the quote", () => {
+  const evidence = [{ pr: 1, author: "ann", association: "OWNER" as const, quote: "never use any", createdAt: "2026-06-01T00:00:00Z", verified: true }];
+  expect(maintainerEvidence({ statement: "Use any", evidence })).toEqual([]);
+  expect(isLowConfidence("Use any", evidence)).toBe(true);
 });

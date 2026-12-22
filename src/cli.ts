@@ -68,10 +68,10 @@ export const USAGE = `usage: prlore mine <owner/repo> [options]
                              only prlore's own marked block is replaced
                              (--target and --output-file are mutually
                              exclusive)
-  --max-rules <n>             cap on rules rendered in full detail; the rest
-                             render as compact one-liners in a trailing
-                             section (default: 60; must be a positive
-                             integer — pass a large number for "no cap")
+  --max-rules <n>             most rules to put in the doc, best ranked first;
+                             the rest are kept only in
+                             .prlore/provenance.json (default: 40; must be a
+                             positive integer)
   --yes                       skip the write confirmation prompt
   --dry-run                   preview only; never writes, even with --yes
 `;
@@ -315,14 +315,25 @@ export async function runMineCli(argv: string[], deps: CliDeps): Promise<number>
   }
 
   for (const rule of result.provenance.dropped) {
-    if (rule.droppedReason !== "not-actionable") continue;
-    deps.stderr.write(`dropped (not actionable): ${stripControls(rule.statement)}\n`);
+    const why =
+      rule.droppedReason === "not-actionable"
+        ? "not actionable"
+        : rule.droppedReason === "in-target-file"
+          ? "already in the target file"
+          : undefined;
+    if (why) deps.stderr.write(`dropped (${why}): ${stripControls(rule.statement)}\n`);
   }
 
   deps.stderr.write(
     `prlore: ${result.provenance.rules.length} rules, ${result.provenance.dropped.length} dropped, ` +
       `${result.contested.length} contested, spent $${(status.tokensSpentUsd ?? 0).toFixed(2)}\n`,
   );
+  const sidecarOnly = result.provenance.rules.filter((r) => r.renderedTier === "sidecar").length;
+  if (sidecarOnly > 0) {
+    deps.stderr.write(
+      `prlore: ${sidecarOnly} of those rules are not in the doc, only in .prlore/provenance.json (see --max-rules)\n`,
+    );
+  }
   const corpus = result.provenance.corpus;
   if (corpus) {
     deps.stderr.write(

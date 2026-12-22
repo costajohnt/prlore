@@ -803,13 +803,8 @@ test("Task 3: same norm filed under two different categories merges into one rul
 // Reviewer's exact repro: a synthetic code-only rule (mergeCodeOnlyPatterns, no PR
 // evidence, recurrence-floor-EXEMPT) states the same norm as a single-PR CONTRIBUTOR
 // rule (weak: 1 distinct PR, no maintainer evidence -> recurrence-floor-FAILING on
-// its own). pickKeptMember always picks the PR-evidenced side (1 evidence entry beats
-// the synthetic's 0), and the old `...kept` spread silently dropped syntheticScore —
-// so the merged rule lost its floor exemption and its probe-verified score, and was
-// wrongly dropped as "recurrence-floor" even though both halves rendered fine on
-// their own pre-merge. Fix: syntheticScore carries forward onto the merged record
-// (max across all merged members) regardless of which member pickKeptMember keeps,
-// and toRuleRecord scores the merged record as max(syntheticScore, scoreRule(...)).
+// its own). The merged rule must keep its floor exemption and probe-verified score, and,
+// since only an outsider stated the PR side, the code rule's own wording.
 
 const SYNTH_MERGE_PATTERN_STATEMENT = "Gate TTY-only output behind an isatty check";
 const SYNTH_MERGE_PR_STATEMENT = "Don't print ANSI codes unless attached to a terminal";
@@ -848,7 +843,7 @@ test("Fix: a merge between a synthetic code-only rule and a weak single-PR rule 
     spentUsd: () => 0,
     async complete<T>({ prompt }: CompleteOptions<T>): Promise<T> {
       if (prompt.startsWith("intent:")) {
-        return { title: "T", overview: "", perArea: false, sections: [{ heading: "All", ruleIds: ["0"] }] } as T;
+        return { title: "T", overview: "", perArea: false, sections: [{ heading: "All", ruleIds: ["code-0"] }] } as T;
       }
       if (prompt.startsWith("meta:")) {
         return { proposals: [{ clusterId: 0, proposedVerdict: "corroborated" }] } as T;
@@ -874,8 +869,8 @@ test("Fix: a merge between a synthetic code-only rule and a weak single-PR rule 
   expect(provenance.rules).toHaveLength(1);
 
   const kept = provenance.rules[0]!;
-  expect(kept.id).toBe("0"); // pickKeptMember: PR side (1 evidence) beats synthetic (0 evidence)
-  expect(kept.mergedFrom).toEqual(["code-0"]);
+  expect(kept.id).toBe("code-0"); // pickKeptMember: code beats an outsider-only PR side
+  expect(kept.mergedFrom).toEqual(["0"]);
   expect(kept.droppedReason).toBeUndefined();
 
   // Score reflects max(syntheticScore=0.5, scoreRule(evidence, verdict, now, generality)).
@@ -885,19 +880,46 @@ test("Fix: a merge between a synthetic code-only rule and a weak single-PR rule 
   // carries a live PR-evidence path that COULD have won had it been stronger.
   expect(kept.score).toBeCloseTo(0.5, 4);
 
-  expect(draft).toContain(sanitize(SYNTH_MERGE_PR_STATEMENT)); // kept member's own statement renders
-  expect(draft).not.toContain(sanitize(SYNTH_MERGE_PATTERN_STATEMENT)); // absorbed synthetic's statement does not
+  expect(draft).toContain(sanitize(SYNTH_MERGE_PATTERN_STATEMENT)); // kept member's own statement renders
+  expect(draft).not.toContain(sanitize(SYNTH_MERGE_PR_STATEMENT)); // the outsider's wording does not
 });
 
-// ---- v0.3 Task 4: tiered rendering (maxRules + compact tail) ----------------
+test("a statement tied to an unrelated maintainer quote can't replace the code-only rule it merges with", async () => {
+  const quote = "Thanks for the patch, closing this one";
+  const candidates: CandidateLearning[] = [{
+    statement: SYNTH_MERGE_PR_STATEMENT,
+    category: "process",
+    polarity: "prescriptive",
+    scope: [],
+    evidence: [{ pr: 30, author: "owner1", association: "OWNER", quote, createdAt: "2026-06-20T00:00:00Z" }],
+  }];
+  const pattern = { statement: SYNTH_MERGE_PATTERN_STATEMENT, scope: [], exemplars: [], confidence: 0.5 };
+  const provider: ModelProvider = {
+    spentUsd: () => 0,
+    async complete<T>({ prompt }: CompleteOptions<T>): Promise<T> {
+      if (prompt.startsWith("dedupe:")) return { mergeSets: [{ ids: [0, "code-0"] }] } as T;
+      throw new Error("falls back deterministically");
+    },
+  };
+
+  const { provenance } = await synthesize(baseConfig, { ...patterns, patterns: [pattern] }, candidates, [mkPr(30, quote)], {
+    provider,
+    repoPath: await buildFixtureRepo(),
+    now,
+  });
+
+  expect(provenance.rules.map((r) => r.statement)).toEqual([SYNTH_MERGE_PATTERN_STATEMENT]);
+});
+
+// ---- maxRules: the tail lives only in the provenance sidecar (issue #29) -----
 //
 // Reuses Test 1's exact fixture (candidates/prs/patterns/scriptedProvider) so
 // the surviving rules and their scores are already pinned by that test:
 // code-0 (synthetic, score 0.5) > "1" (newApi, score ~0.472) > "2" (changelog,
 // score 0.3). output.maxRules: 2 puts code-0 and "1" in the full tier and "2"
-// alone in the compact tail — the lowest-scored survivor, not an arbitrary one.
+// alone in the sidecar — the lowest-scored survivor, not an arbitrary one.
 
-test("Task 4: output.maxRules caps full-detail rendering; the seam feeds planDoc only the full tier, so an overflow section reference is dropped and the overflow rule renders compact instead", async () => {
+test("output.maxRules caps the doc; planDoc sees only the top slice, so an overflow section reference is dropped and the overflow rule is only in provenance", async () => {
   const repo = await buildFixtureRepo();
   const stateDir = await mkdtemp(join(tmpdir(), "prlore-synth-maxrules-"));
   await saveCheckpoint(stateDir, mkCheckpoint("analyzing"));
@@ -927,13 +949,9 @@ test("Task 4: output.maxRules caps full-detail rendering; the seam feeds planDoc
   // full. This is the seam: planDoc/select receives only the top-maxRules rules.
   expect(draft).not.toContain("## Process");
 
-  // Overflow tier: compact tail, no rationale/bold treatment, own trailing section.
-  expect(draft).toContain("## Additional conventions (lower signal)");
-  expect(draft).toContain("- Update the changelog on every release");
-  expect(draft).not.toContain("**Update the changelog on every release**");
-
-  // Ordering: tail section after the planned sections.
-  expect(draft.indexOf("## Additional conventions (lower signal)")).toBeGreaterThan(draft.indexOf("## Core"));
+  // Overflow: nowhere in the doc.
+  expect(draft).not.toContain("Additional conventions");
+  expect(draft).not.toContain("Update the changelog on every release");
 
   // provenance.rules is untouched in size/shape by tiering (still full records for
   // every non-dropped, non-contested rule) — only renderedTier is added.
@@ -941,47 +959,30 @@ test("Task 4: output.maxRules caps full-detail rendering; the seam feeds planDoc
   const byId = new Map(provenance.rules.map((r) => [r.id, r]));
   expect(byId.get("code-0")!.renderedTier).toBe("full");
   expect(byId.get("1")!.renderedTier).toBe("full");
-  expect(byId.get("2")!.renderedTier).toBe("compact");
-
-  // A rule never appears in BOTH a planned section's ruleIds and the tail —
-  // structural, not just a rendering accident: the id sets are disjoint because
-  // they're built from disjoint index slices of the same sorted array.
-  const fullTierIds = new Set(provenance.rules.filter((r) => r.renderedTier === "full").map((r) => r.id));
-  const compactTierIds = new Set(provenance.rules.filter((r) => r.renderedTier === "compact").map((r) => r.id));
-  for (const id of fullTierIds) expect(compactTierIds.has(id)).toBe(false);
+  expect(byId.get("2")!.renderedTier).toBe("sidecar");
 
   // No extra provider calls: maxRules only changes which rules planDoc/render see,
   // not how many times the provider is invoked (still buckets + reconcile + dedup + plan).
   expect(callCount()).toBe(6);
 });
 
-test("Task 4: no tail section at all when every surviving rule fits under output.maxRules (the default, 60)", async () => {
+test("every surviving rule is in the doc when they fit under output.maxRules", async () => {
   const repo = await buildFixtureRepo();
   const { provider } = scriptedProvider();
   const candidates = mkCandidates();
 
   const { draft, provenance } = await synthesize(baseConfig, patterns, candidates, prs, { provider, repoPath: repo, now });
 
-  expect(draft).not.toContain("Additional conventions");
+  for (const rule of provenance.rules) expect(draft).toContain(rule.statement);
   expect(provenance.rules.every((r) => r.renderedTier === "full")).toBe(true);
 });
 
-// ---- Fix: trimToBudget re-arming with a large --max-rules must not lie -----
+// ---- renderedTier matches the doc when the line budget trims the plan --------
 //
-// The README tells users to pass a large --max-rules for "no cap". With maxRules
-// set well above the surviving rule count, every rule tiers "full" BEFORE planDoc
-// runs (see the seam comment above). If the plan then crams all of them into one
-// section, select.ts's enforce()/trimToBudget silently removes the lowest-score
-// overflow to stay under its own 400-line budget -- a wholly separate cap from
-// output.maxRules. Pre-fix, those trimmed rules keep provenance.renderedTier ===
-// "full" while rendering in NEITHER the planned section NOR the compact tail
-// (tailRules was computed before enforce() ran, so it never gets them either):
-// the tier field lies about where a rule ended up. This test constructs exactly
-// that re-armed scenario -- 450 single-PR-OWNER rules, one plan section naming
-// all of them (estimate = 6 + 3 + 450 = 459 > 400) -- and asserts every surviving
-// rule actually renders where its own renderedTier claims it does.
+// With a large maxRules every rule reaches planDoc, but select.ts still trims the plan to
+// its 400-line budget. 450 rules in one section (estimate 459 lines) trip it.
 
-test("Fix: a trimToBudget-dropped rule is routed into the compact tail, not left claiming renderedTier \"full\" while rendering nowhere", async () => {
+test("a rule trimmed by the line budget is marked sidecar, not left claiming renderedTier \"full\" while rendering nowhere", async () => {
   const repo = await buildFixtureRepo();
   const N = 450;
 
@@ -1045,18 +1046,12 @@ test("Fix: a trimToBudget-dropped rule is routed into the compact tail, not left
 
   // Sanity: the budget trim actually fired for this scenario (not a no-op test) --
   // some of the 450 rules must have been demoted out of the "full" tier.
-  const compactTierRules = provenance.rules.filter((r) => r.renderedTier === "compact");
-  expect(compactTierRules.length).toBeGreaterThan(0);
-  expect(compactTierRules.length).toBeLessThan(N);
+  const sidecarOnly = provenance.rules.filter((r) => r.renderedTier === "sidecar");
+  expect(sidecarOnly.length).toBeGreaterThan(0);
+  expect(sidecarOnly.length).toBeLessThan(N);
 
-  // Every surviving rule must render exactly where its own renderedTier claims:
-  // "full" inside its planned section (bold bullet), "compact" as a tail one-liner.
   for (const rule of provenance.rules) {
-    if (rule.renderedTier === "full") {
-      expect(draft).toContain(`**${rule.statement}**`);
-    } else {
-      expect(draft).toContain(`- ${rule.statement}`);
-    }
+    expect(draft.includes(`**${rule.statement}**`)).toBe(rule.renderedTier === "full");
   }
 });
 

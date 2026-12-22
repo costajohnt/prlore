@@ -58,10 +58,10 @@ usage: prlore mine <owner/repo> [options]
                              only prlore's own marked block is replaced
                              (--target and --output-file are mutually
                              exclusive)
-  --max-rules <n>             cap on rules rendered in full detail; the rest
-                             render as compact one-liners in a trailing
-                             section (default: 60; must be a positive
-                             integer — pass a large number for "no cap")
+  --max-rules <n>             most rules to put in the doc, best ranked first;
+                             the rest are kept only in
+                             .prlore/provenance.json (default: 40; must be a
+                             positive integer)
   --yes                       skip the write confirmation prompt
   --dry-run                   preview only; never writes, even with --yes
 ```
@@ -332,7 +332,8 @@ script-built fixture git repo.
   in the preview, `low-confidence:` on CLI stderr, `lowConfidence: true` in the
   MCP `preview`) instead of being written. This catches a rule the model
   attached to an unrelated maintainer comment, for example because PR text
-  steered the extraction. A kept one is written with a `[low confidence]`
+  steered the extraction. When one side of a conflict is such a rule, the item
+  gets the same mark and its reason names that side. A kept one is written with a `[low confidence]`
   marker. Over MCP, `write` keeps one only when its id is listed with
   `action: "keep"`, and echoes every kept one back as `keptLowConfidence`.
 - **Rendered text can't carry markdown structure, links, or HTML.** In rule
@@ -374,13 +375,20 @@ script-built fixture git repo.
   draft exceeds 400 lines OR 24,000 bytes (~6k tokens), whichever trips
   first — a handful of very long rule lines can blow past a reasonable doc
   size while staying under the line-count check alone.
-- **Tiered rendering caps how many rules get full treatment.** Only the top
-  `output.maxRules` (default 60, by score — rules already arrive score-sorted)
-  render in full inside their planned sections. Anything beyond the cap still
-  ships, just compressed: one line each (`- statement _(citations)_`, no
-  rationale) in a single trailing `## Additional conventions (lower signal)`
-  section, before the contested section. Nothing is dropped from the doc by
-  this — `provenance.rules` still carries full records for every rule,
-  tagged with `renderedTier: "full" | "compact"`. Set `--max-rules` (CLI) or
-  `output.maxRules` (MCP config) to change the cutoff; it must be a positive
-  integer, so "no cap" means passing a large number, not `0`.
+- **The doc is short on purpose.** Only the best-ranked `output.maxRules` rules
+  (default 40) are written to it. The rest are kept in `provenance.rules` with
+  `renderedTier: "sidecar"`, and the preview says how many there are. Rules a
+  maintainer (owner, member or collaborator) stated, and patterns found in the
+  code, come first, ordered by score and by how many PRs and maintainers stated
+  them. Rules only outsiders stated come after, however often they are repeated,
+  and lose to a maintainer's rule they conflict with. Set `--max-rules` (CLI) or `output.maxRules` (MCP config) to
+  change the cutoff; it must be a positive integer. However high it is, the doc
+  stops at about 400 lines.
+- **Rules you already wrote down are not repeated.** Before the cut, a rule that
+  one sentence of the target file (`AGENTS.md`, or the `--output-file` file)
+  already states outside prlore's block is moved to `provenance.dropped` with
+  `droppedReason: "in-target-file"` and listed in the preview (`dropped (already
+  in the target file):` on CLI stderr, `inTargetFile` in the MCP `preview`). The
+  match is word for word, ignoring list markers, bold, code ticks, a capital first
+  letter and the final period. A paraphrase is not recognized and stays in the doc. The file
+  is compared locally and never sent to the model provider.

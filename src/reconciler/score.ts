@@ -1,6 +1,7 @@
 import type { EvidenceRecord, Generality, Verdict } from "../schemas/provenance.js";
 import { MONTH_MS } from "../util/time.js";
 import { HIGH_AUTHORITY } from "./authority.js";
+import { maintainerEvidence } from "./verify-evidence.js";
 
 export const SCORING = {
   authority: { high: 1, contributor: 0.5, driveBy: 0.25 },
@@ -113,4 +114,28 @@ export function scoreRule(evidence: EvidenceRecord[], verdict: Verdict, now: num
   return (
     authorityOf(evidence) * recurrenceOf(evidence) * recencyOf(evidence, now) * corroborationOf(verdict) * generalityWeight
   );
+}
+
+// Order of the rendered doc and of the maxRules cut (issue #29), best first. Kept apart
+// from the score, which stays 0..1 for the include and contested thresholds, stops
+// counting at 3 PRs, and lets outsiders raise a rule's recurrence and recency.
+//   - Rules a maintainer stated, and patterns found in the code, come before every rule
+//     only outsiders stated, however often those repeat it.
+//   - Among them only the maintainers' own evidence counts, raised by the number of
+//     distinct PRs and maintainers. A rule from one of each ranks at its plain score.
+export function rankOf(
+  rule: { statement: string; evidence: EvidenceRecord[]; verdict: Verdict; generality?: Generality; syntheticScore?: number },
+  now: number,
+): number {
+  const trusted = maintainerEvidence(rule);
+  if (trusted.length === 0) {
+    // An outsider-only score is at most 0.5 (contributor authority), so 1 is above them all.
+    return rule.syntheticScore === undefined
+      ? scoreRule(rule.evidence, rule.verdict, now, rule.generality)
+      : 1 + rule.syntheticScore;
+  }
+  const prs = new Set(trusted.map((e) => e.pr)).size;
+  const maintainers = new Set(trusted.map((e) => e.author)).size;
+  const score = Math.max(rule.syntheticScore ?? 0, scoreRule(trusted, rule.verdict, now, rule.generality));
+  return 1 + score * (1 + Math.log2(prs * maintainers));
 }

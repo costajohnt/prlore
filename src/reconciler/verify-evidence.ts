@@ -136,7 +136,11 @@ function contentStems(s: string): Set<string> {
   return out;
 }
 
-/** Share (0..1) of the statement's content words that also appear in the quote. */
+/**
+ * Share (0..1) of the statement's content words that also appear in the quote. 0 for a
+ * statement with none ("Never use any"): the model picks the quote and can cut it short, so
+ * matching the text wouldn't prove anything. Such rules are held for a human to confirm.
+ */
 export function lexicalOverlap(statement: string, quote: string): number {
   const stems = contentStems(statement);
   if (stems.size === 0) return 0;
@@ -158,5 +162,17 @@ export function isLowConfidence(statement: string, evidence: EvidenceRecord[]): 
   const top = Math.max(...verified.map((e) => authorityRank(e.association)));
   return !verified.some(
     (e) => authorityRank(e.association) === top && lexicalOverlap(statement, e.quote) >= LOW_CONFIDENCE_OVERLAP,
+  );
+}
+
+// Anyone can comment on a public repo, so how often outsiders repeat something must not
+// decide which rule wins. A maintainer's quote counts for a rule only when it supports the
+// statement by the same bar as isLowConfidence: PR text can steer the model into citing
+// "Thanks, closing." for a rule no maintainer stated. Whoever opened the PR doesn't matter:
+// with --author, a maintainer's comment on the user's own PR counts here like any other.
+export function maintainerEvidence(rule: { statement: string; evidence: EvidenceRecord[] }): EvidenceRecord[] {
+  return rule.evidence.filter(
+    (e) =>
+      e.verified && HIGH_AUTHORITY.has(e.association) && lexicalOverlap(rule.statement, e.quote) >= LOW_CONFIDENCE_OVERLAP,
   );
 }
