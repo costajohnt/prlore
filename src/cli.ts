@@ -1,5 +1,6 @@
 import { parseArgs } from "node:util";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import type { Writable } from "node:stream";
 import { z, ZodError } from "zod";
 import { emitDraft, EmitRefusedError, type EmitTarget } from "./emitter/emit.js";
@@ -62,6 +63,11 @@ export const USAGE = `usage: prlore mine <owner/repo> [options]
   --target <file>            output file name (default: AGENTS.md); the mined
                              doc goes to .prlore/<file> and <file> gets a
                              short pointer block
+  --output-file <path>       put the full mined doc in this file instead, inside
+                             or outside the repo; existing text is kept and
+                             only prlore's own marked block is replaced
+                             (--target and --output-file are mutually
+                             exclusive)
   --max-rules <n>             cap on rules rendered in full detail; the rest
                              render as compact one-liners in a trailing
                              section (default: 60; must be a positive
@@ -100,6 +106,7 @@ function parseMineArgs(argv: string[], now: () => number): ParsedMineArgs {
         "base-url": { type: "string" },
         "repo-path": { type: "string" },
         target: { type: "string" },
+        "output-file": { type: "string" },
         "max-rules": { type: "string" },
         yes: { type: "boolean", default: false },
         "dry-run": { type: "boolean", default: false },
@@ -150,6 +157,15 @@ function parseMineArgs(argv: string[], now: () => number): ParsedMineArgs {
 
   const repoPath = (values["repo-path"] as string | undefined) ?? process.cwd();
   const target = (values.target as string | undefined) ?? "AGENTS.md";
+  if (values.target !== undefined && values["output-file"] !== undefined) {
+    throw new CliUsageError("--target and --output-file are mutually exclusive");
+  }
+  if (values["output-file"] === "") throw new CliUsageError("--output-file must not be empty");
+  // Shells leave the ~ in --output-file=~/x alone, so expand it here.
+  const file =
+    values["output-file"] === undefined
+      ? undefined
+      : resolve((values["output-file"] as string).replace(/^~(?=\/)/, () => homedir()));
   const authors = (values.author as string[] | undefined) ?? [];
 
   let maxRules: number | undefined;
@@ -176,7 +192,7 @@ function parseMineArgs(argv: string[], now: () => number): ParsedMineArgs {
       intent,
       authors,
       ...(since !== undefined ? { timeRange: { since, ...(daysInput !== undefined ? { days: daysInput } : {}) } } : {}),
-      output: { target, ...(maxRules !== undefined ? { maxRules } : {}) },
+      output: { target, ...(file !== undefined ? { file } : {}), ...(maxRules !== undefined ? { maxRules } : {}) },
       model: {
         ...(provider !== undefined ? { provider } : {}),
         ...(values.model !== undefined ? { model: values.model } : {}),
@@ -327,13 +343,14 @@ export async function runMineCli(argv: string[], deps: CliDeps): Promise<number>
   }
 
   // Name what will actually be written: the full doc to .prlore/<target> and
-  // only a pointer block in <target>. Read-only, shares the exact detection the
+  // only a pointer block in <target>, or --output-file. Read-only, shares the exact detection the
   // MCP preview uses so the two can't drift.
   let shouldWrite: boolean;
   if (parsed.yes) {
     shouldWrite = true;
   } else {
-    shouldWrite = await deps.confirm(confirmWriteQuestion(await previewWrite(repoPath, config.output.target), config.output.target));
+    const preview = await previewWrite(repoPath, config.output.target, config.output.file);
+    shouldWrite = await deps.confirm(confirmWriteQuestion(preview, config.output.target));
   }
   if (!shouldWrite) {
     deps.stderr.write("not written\n");
@@ -344,7 +361,7 @@ export async function runMineCli(argv: string[], deps: CliDeps): Promise<number>
   // reaches here already printed the preview above (draft to stdout, contested to
   // stderr) — there is no branch that calls emitDraft without having done so first.
   const finalDraft = finalizeDraft(result.draft, []); // v1: contested items are never "kept" from the CLI
-  const target: EmitTarget = { repoPath, target: config.output.target, layout: config.output.layout };
+  const target: EmitTarget = { repoPath, target: config.output.target, layout: config.output.layout, file: config.output.file };
 
   try {
     const emitResult = await emitDraft(finalDraft, result.provenance, target);
@@ -353,7 +370,7 @@ export async function runMineCli(argv: string[], deps: CliDeps): Promise<number>
   } catch (err) {
     if (err instanceof EmitRefusedError) {
       deps.stderr.write(
-        `prlore: ${err.message} — resolve the marker issue in the target file, or point --target at a fresh file, then re-run\n`,
+        `prlore: ${err.message} — fix the target file, or point ${target.file === undefined ? "--target" : "--output-file"} at a fresh file, then re-run\n`,
       );
       return 1;
     }

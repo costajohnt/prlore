@@ -1,5 +1,6 @@
+import { isUtf8 } from "node:buffer";
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { BEGIN, checkMarkers, END, isMarkerIssue, sanitize } from "./markers.js";
 import type { Provenance, RuleRecord } from "../schemas/provenance.js";
 import { atomicWriteFile } from "../state/atomic.js";
@@ -20,6 +21,9 @@ export interface EmitTarget {
   repoPath: string;
   target: string; // e.g. "AGENTS.md"
   layout: "single" | "per-area" | "auto";
+  // Absolute path the user picked (config output.file). When set, the full doc goes
+  // into a managed block there; no .prlore/<target>, area files or pointer block.
+  file?: string;
 }
 
 export interface EmitResult {
@@ -32,20 +36,26 @@ export interface EmitResult {
 // read-only validation pass, before any writes happen.
 export class EmitRefusedError extends Error {
   readonly path: string;
+  readonly reason: string;
   constructor(path: string, reason: string) {
     super(`refusing to write ${path}: ${reason}`);
     this.name = "EmitRefusedError";
     this.path = path;
+    this.reason = reason;
   }
 }
 
-async function readIfExists(path: string): Promise<string | null> {
+export async function readIfExists(path: string): Promise<string | null> {
+  let bytes: Buffer;
   try {
-    return await readFile(path, "utf8");
+    bytes = await readFile(path);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw err;
   }
+  // Decoding would turn invalid bytes into U+FFFD, and writing the file back would lose them.
+  if (!isUtf8(bytes)) throw new EmitRefusedError(path, "it is not valid UTF-8 text");
+  return bytes.toString("utf8");
 }
 
 // The block itself, with no trailing newline after END — callers decide what
@@ -95,9 +105,10 @@ function pointerBlockBody(target: string): string {
   );
 }
 
-// Computes the next root `<target>` content without writing.
-//   - file absent                → a file holding just the pointer block.
-//   - file with NEITHER marker   → first adoption: append the pointer block after
+// Computes the next content of a file prlore shares with a human (the root
+// `<target>`, or output.file) without writing.
+//   - file absent                → a file holding just the block.
+//   - file with NEITHER marker   → first adoption: append the block after
 //                                  the existing content, separated by a blank
 //                                  line, human prose above kept byte-identical.
 //   - file with a valid pair     → replace the block in place, prose outside it
@@ -105,20 +116,20 @@ function pointerBlockBody(target: string): string {
 //                                  before pointer mode was the only mode, whose
 //                                  block held the full mined doc: that content
 //                                  is superseded by the fresh `.prlore/<target>`.
-//   - file with a lone/corrupt   → refuse (findMarkers throws): prlore's own
-//                                  pointer file got damaged and we must not guess.
-async function computePointerRootContent(rootPath: string, pointerBody: string): Promise<string> {
-  const existing = await readIfExists(rootPath);
-  if (existing === null) return `${coreBlock(pointerBody)}\n`;
+//   - file with a lone/corrupt   → refuse (findMarkers throws): the managed
+//                                  block got damaged and we must not guess.
+async function computeSharedContent(path: string, body: string): Promise<string> {
+  const existing = await readIfExists(path);
+  if (existing === null) return `${coreBlock(body)}\n`;
   if (!existing.includes(BEGIN) && !existing.includes(END)) {
-    if (existing.length === 0) return `${coreBlock(pointerBody)}\n`;
+    if (existing.length === 0) return `${coreBlock(body)}\n`;
     const separator = existing.endsWith("\n") ? "\n" : "\n\n";
-    return `${existing}${separator}${coreBlock(pointerBody)}\n`;
+    return `${existing}${separator}${coreBlock(body)}\n`;
   }
-  const { beginIdx, endIdx } = findMarkers(rootPath, existing); // throws on lone/corrupt
+  const { beginIdx, endIdx } = findMarkers(path, existing); // throws on lone/corrupt
   const prefix = existing.slice(0, beginIdx);
   const suffix = existing.slice(endIdx + END.length);
-  return `${prefix}${coreBlock(pointerBody)}${suffix}`;
+  return `${prefix}${coreBlock(body)}${suffix}`;
 }
 
 // A rule's `scope` entries are untrusted, model-derived text — the first path
@@ -158,7 +169,7 @@ function areaFirstSegments(rules: RuleRecord[]): string[] {
 // there. Kept as a second, independent check (not a replacement for the
 // allowlist) so a future change to the allowlist regex can't reopen the
 // escape on its own.
-function isInsideRepo(repoPath: string, candidatePath: string): boolean {
+export function isInsideRepo(repoPath: string, candidatePath: string): boolean {
   const rel = relative(resolve(repoPath), resolve(candidatePath));
   return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
 }
@@ -186,6 +197,38 @@ export async function isConfinedOnDisk(repoPath: string, candidatePath: string):
       if (parent === dir) return false;
       dir = parent;
     }
+  }
+}
+
+/**
+ * Read-only plan for output.file: where the write really lands and the file's full
+ * next content. Shared by emitDraft and previewWrite so the preview can't disagree
+ * with the write. Throws EmitRefusedError when the file can't be safely rewritten.
+ */
+export async function planOutputFile(
+  repoPath: string,
+  file: string,
+  body: string,
+): Promise<{ path: string; content: string }> {
+  try {
+    const parent = await realpath(dirname(file)).catch(() => dirname(file));
+    const inRepo =
+      isInsideRepo(repoPath, file) || isInsideRepo(await realpath(repoPath), join(parent, basename(file)));
+    // A link inside the checkout may have been committed by someone else: never follow it.
+    if (inRepo && !(await isConfinedOnDisk(repoPath, file))) {
+      throw new EmitRefusedError(file, "it is a symlink or resolves outside the repository");
+    }
+    // Outside it a link is the user's own (dotfiles setups): write its target, keep the link.
+    const link = await lstat(file).catch((err: NodeJS.ErrnoException) => {
+      if (err.code === "ENOENT") return null;
+      throw err;
+    });
+    const path = link === null ? file : await realpath(file);
+    if (link !== null && !(await stat(path)).isFile()) throw new EmitRefusedError(file, "it is not a regular file");
+    return { path, content: await computeSharedContent(path, body) };
+  } catch (err) {
+    if (err instanceof EmitRefusedError) throw err;
+    throw new EmitRefusedError(file, err instanceof Error ? err.message : String(err));
   }
 }
 
@@ -254,6 +297,9 @@ function prloreGitignore(target: string): string {
  * (which also migrates a root block that used to hold the full doc). Human
  * prose outside the markers is never rewritten.
  *
+ * With `targetInfo.file` set, the full doc goes into a managed block in that file
+ * instead, under the same rules as the root `<target>`.
+ *
  * The provenance sidecar (ADR 005) is always written at
  * `<repoPath>/.prlore/provenance.json`.
  *
@@ -267,7 +313,7 @@ export async function emitDraft(
   provenance: Provenance,
   targetInfo: EmitTarget,
 ): Promise<EmitResult> {
-  const { repoPath, target, layout } = targetInfo;
+  const { repoPath, target, layout, file } = targetInfo;
   const effectiveLayout: "single" | "per-area" =
     layout === "auto"
       ? draft.split("\n").length > AUTO_LAYOUT_LINE_THRESHOLD ||
@@ -288,7 +334,7 @@ export async function emitDraft(
   if (!isInsideRepo(repoPath, rootPath) || !isInsideRepo(prloreDir, prloreTargetPath)) {
     throw new Error(`refusing to write target "${target}": it resolves outside the repository`);
   }
-  for (const p of [rootPath, prloreTargetPath, sidecarPath, gitignorePath]) {
+  for (const p of [...(file === undefined ? [rootPath, prloreTargetPath] : []), sidecarPath, gitignorePath]) {
     if (!(await isConfinedOnDisk(repoPath, p))) {
       throw new Error(`refusing to write ${p}: it is a symlink or resolves outside the repository`);
     }
@@ -312,12 +358,16 @@ export async function emitDraft(
   // Build the plan of managed-block targets. Each entry's
   // content is computed lazily (read-only) and only written after every target
   // validates — see the doc comment above.
-  const planned: { path: string; content: Promise<string> }[] = [];
+  const planned: { path: string; content: string | Promise<string> }[] = [];
 
   // Root `<target>` gets only the pointer block; the full mined doc and any
   // per-area files live entirely under `.prlore/`.
-  planned.push({ path: rootPath, content: computePointerRootContent(rootPath, pointerBlockBody(target)) });
-  if (effectiveLayout === "single") {
+  if (file === undefined) {
+    planned.push({ path: rootPath, content: computeSharedContent(rootPath, pointerBlockBody(target)) });
+  }
+  if (file !== undefined) {
+    planned.push(await planOutputFile(repoPath, file, draft));
+  } else if (effectiveLayout === "single") {
     planned.push({ path: prloreTargetPath, content: computeManagedContent(prloreTargetPath, draft) });
   } else {
     const areaStubPath = (area: string) => join(repoPath, ".prlore", "areas", `${area}.md`);

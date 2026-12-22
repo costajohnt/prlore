@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path";
 import { z } from "zod";
 
 // Budget for providers that bill per token. claude-cli has no default cap: its costs are
@@ -35,6 +36,14 @@ export const MineConfigSchema = z.object({
         })
         .default("AGENTS.md")
         .describe("File name at the repo root that gets a short pointer block; the mined doc itself always goes to .prlore/<target>"),
+      // User-chosen and allowed outside the checkout, unlike target.
+      file: z
+        .string()
+        .refine(isAbsolute, { message: "file must be an absolute path" })
+        .optional()
+        .describe(
+          "Absolute path, inside or outside the repo, that gets the full mined doc in one managed block. Existing text in it is kept. Replaces target: no .prlore/<target> and no pointer block are written",
+        ),
       layout: z.enum(["single", "per-area", "auto"]).default("auto"),
       citations: z.enum(["inline-light", "sidecar-only"]).default("inline-light"),
       // v0.3 Task 4: the top maxRules (by score, which is already the sort order
@@ -43,6 +52,10 @@ export const MineConfigSchema = z.object({
       // instead of being silently dropped. Positive-int only — "no cap" means
       // passing a large value, not 0 (see src/cli.ts's --max-rules validation).
       maxRules: z.number().int().positive().default(60),
+    })
+    .refine((o) => o.file === undefined || o.layout !== "per-area", {
+      path: ["layout"],
+      message: "per-area layout can't be combined with file, which holds the whole doc",
     })
     .prefault({}),
   model: z
