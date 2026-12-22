@@ -38,6 +38,14 @@ test('"mine" subcommand dispatches to the mine CLI, not the MCP server', async (
   expect(err()).toMatch(/usage/i);
 });
 
+test('"check" subcommand dispatches to the check CLI', async () => {
+  const { stdout, stderr, err } = streams();
+  const connectStdioServer = vi.fn(async () => {});
+  expect(await main(["check", "a", "b"], { stdout, stderr, connectStdioServer })).toBe(2);
+  expect(connectStdioServer).not.toHaveBeenCalled();
+  expect(err()).toContain("usage: prlore check [base]");
+});
+
 test("an unrecognized subcommand prints usage to stderr and exits 2", async () => {
   const { stdout, stderr, err } = streams();
   const connectStdioServer = vi.fn(async () => {});

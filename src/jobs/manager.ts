@@ -11,6 +11,7 @@ import { fetchCorpus } from "../github/fetcher.js";
 import { Throttle } from "../github/throttle.js";
 import { Extractor } from "../extractor/extractor.js";
 import { BudgetExceededError, type ModelProvider } from "../model/provider.js";
+import { DISCARDED_CHECK } from "../reconciler/reconcile.js";
 import { synthesize } from "../reconciler/synthesize.js";
 import { CandidateLearningSchema, type CandidateLearning } from "../schemas/candidate-learning.js";
 import { CheckpointSchema, type Checkpoint } from "../schemas/checkpoint.js";
@@ -353,7 +354,7 @@ export class JobManager implements JobManagerApi {
     }
     // Only a run with no model failure (every fallback is reported as a warning) drops
     // the saved replies; otherwise a re-run retries just the calls that failed.
-    if (synthResult.warnings.length === 0) await rm(synthesisCache, { recursive: true, force: true });
+    if (synthResult.warnings.every((w) => w.startsWith(DISCARDED_CHECK))) await rm(synthesisCache, { recursive: true, force: true });
     else await synthesisProvider.prune();
     const cpDone = await loadCheckpoint(deps.stateDir, now);
     if (cpDone) await saveCheckpoint(deps.stateDir, { ...cpDone, synthesizedThrough: corpus.newestUpdatedAt });

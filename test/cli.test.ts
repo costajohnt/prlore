@@ -764,6 +764,31 @@ test("statements dropped as not actionable or already in the target file are lis
   expect(err()).not.toContain("not in the doc"); // nothing was left out
 });
 
+test("the preview lists the checks prlore check will run, with control characters stripped", async () => {
+  const provenance: Provenance = {
+    ...mkProvenance([mkRule({ check: { pattern: "foo\\(\u001b", extensions: ["ts"] } }), mkRule({ id: "2" })]),
+    dropped: [
+      mkRule({ id: "3", statement: "Hand-written too", droppedReason: "in-target-file", check: { pattern: "bar" } }),
+      mkRule({ id: "4", statement: "Floored", droppedReason: "recurrence-floor", check: { pattern: "baz" } }),
+    ],
+  };
+  const { stdout, stderr, err } = streams();
+
+  await runMineCli(baseArgv("octo/repo", await tmpRepo(), ["--dry-run"]), {
+    makeDeps,
+    manager: new ScriptedJobManager([readyStatus()], { draft: mkDraft([]), provenance, contested: [] }),
+    stdout,
+    stderr,
+    confirm: async () => false,
+    pollIntervalMs: 0,
+  });
+
+  expect(err().split("\n").filter((l) => l.startsWith("check: "))).toEqual([
+    "check: /foo\\(/ in ts files: Always write tests first",
+    "check: /bar/: Hand-written too",
+  ]);
+});
+
 test("the preview says how many rules are only in the sidecar", async () => {
   const provenance = mkProvenance([mkRule({ renderedTier: "full" }), mkRule({ id: "2", renderedTier: "sidecar" })]);
   const { stdout, stderr, err } = streams();

@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Writable } from "node:stream";
 import { z, ZodError } from "zod";
+import { checkedRules } from "./check/check.js";
 import { emitDraft, EmitRefusedError, type EmitTarget } from "./emitter/emit.js";
 import { finalizeDraft } from "./emitter/finalize.js";
 import { stripControls } from "./emitter/markers.js";
@@ -322,6 +323,11 @@ export async function runMineCli(argv: string[], deps: CliDeps): Promise<number>
           ? "already in the target file"
           : undefined;
     if (why) deps.stderr.write(`dropped (${why}): ${stripControls(rule.statement)}\n`);
+  }
+
+  for (const { statement, check } of checkedRules(result.provenance)) {
+    const files = check.extensions ? ` in ${check.extensions.map((e) => stripControls(e)).join(", ")} files` : "";
+    deps.stderr.write(`check: /${stripControls(check.pattern)}/${files}: ${stripControls(statement)}\n`);
   }
 
   deps.stderr.write(

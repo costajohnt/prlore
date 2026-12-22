@@ -64,9 +64,11 @@ export function isMarkerIssue(result: MarkerPositions | MarkerIssue): result is 
 // bidi overrides have no place in a convention; drop them from anything printed
 // or written. Every whitespace run (CR, LF, U+2028/2029, ...) collapses to one
 // space so the text can't start a new line in a terminal or a markdown block.
+export const CONTROLS = /[\u0000-\u0008\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
+
 export function stripControls(s: string): string {
   return s
-    .replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "")
+    .replace(CONTROLS, "")
     .replace(/\s+/g, " ")
     .trim();
 }

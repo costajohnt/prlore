@@ -75,6 +75,25 @@ test("a merge doesn't let a rule that cites unrelated maintainer quotes replace 
   expect(rules.map((r) => r.statement)).toEqual([real.statement]);
 });
 
+test("a merge keeps the kept rule's check, or takes one from an absorbed rule a maintainer supports", async () => {
+  const strong = [ev({ pr: 10, quote: "prefer composition" }), ev({ pr: 11, quote: "composition please" })];
+  const merge = async (keptCheck: object, absorbedQuote: string) => {
+    const { p } = fakeProvider(() => ({ mergeSets: [{ ids: [0, 1] }] }));
+    const { rules } = await dedupeAcrossBuckets(
+      [
+        rule(0, "Prefer composition", { evidence: strong, ...keptCheck }),
+        rule(1, "Composition over inheritance", { evidence: [ev({ pr: 12, quote: absorbedQuote })], check: { pattern: "absorbed" } }),
+      ],
+      p,
+    );
+    return rules.map((r) => [r.id, r.check?.pattern]);
+  };
+
+  expect(await merge({}, "composition here")).toEqual([[0, "absorbed"]]);
+  expect(await merge({ check: { pattern: "own" } }, "composition here")).toEqual([[0, "own"]]);
+  expect(await merge({}, "Thanks, closing.")).toEqual([[0, undefined]]);
+});
+
 test("a valid proposed set merges: evidence unioned, absorbed id absent, mergedFrom recorded on the kept record", async () => {
   const a = rule(0, "Gate TTY output behind isatty", { evidence: [ev({ pr: 10, quote: "quote a" })] });
   const b = rule(1, "Don't print ANSI codes off-terminal", { evidence: [ev({ pr: 11, quote: "quote b" })] });

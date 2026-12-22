@@ -281,3 +281,35 @@ test("a synthesis failure fails the job loudly, and a re-run resumes without re-
   expect(second.calls).toEqual(["plan"]);
   expect(existsSync(join(stateDir, "synthesis-cache"))).toBe(false);
 });
+
+test("a discarded check is reported but doesn't keep the saved replies, so the next run asks again", async () => {
+  const repoPath = await buildFixtureRepo();
+  const stateDir = await mkdtemp(join(tmpdir(), "prlore-discard-"));
+  const base = routedProvider(false).provider;
+  const provider: ModelProvider = {
+    spentUsd: () => 0,
+    async complete<T>(opts: CompleteOptions<T>): Promise<T> {
+      const { prompt, schema } = opts;
+      if (prompt.startsWith("## PR #1")) {
+        const quote = { author: "owner", association: "OWNER", quote: "looks solid", createdAt: "2026-06-01T00:00:00Z" };
+        return schema.parse({
+          learnings: [{ statement: "Keep modules solid", category: "style", polarity: "prescriptive", scope: [], quotes: [quote] }],
+        });
+      }
+      if (prompt.startsWith("meta:")) {
+        return schema.parse({ proposals: [{ clusterId: 0, proposedVerdict: "corroborated", checkPattern: "(" }] });
+      }
+      if (prompt.startsWith("<")) {
+        return schema.parse({ groups: [{ memberIndexes: [0], canonicalStatement: "Keep modules solid", generality: "repo-wide" }] });
+      }
+      return base.complete(opts);
+    },
+  };
+  const manager = new JobManager();
+  const config = MineConfigSchema.parse({ repo: "o/r", intent: "test", timeRange: { since: "2026-01-01T00:00:00Z" } });
+  const { jobId } = manager.start(config, { transport: fakeGitHub(), provider, stateDir, repoPath });
+  await manager.settled();
+
+  expect(manager.status(jobId).warnings).toEqual([expect.stringContaining("check discarded for rule 0")]);
+  expect(existsSync(join(stateDir, "synthesis-cache"))).toBe(false);
+});

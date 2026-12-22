@@ -2,10 +2,11 @@ import { randomUUID } from "node:crypto";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { checkedRules } from "./check/check.js";
 import { makeTransport, resolveToken, withRetry } from "./github/client.js";
 import { emitDraft, EmitRefusedError, isConfinedOnDisk, type EmitTarget } from "./emitter/emit.js";
 import { finalizeDraft } from "./emitter/finalize.js";
-import { sanitize } from "./emitter/markers.js";
+import { sanitize, stripControls } from "./emitter/markers.js";
 import { previewWrite, writePlanSummary } from "./emitter/mode.js";
 import type { JobDeps, JobManagerApi } from "./jobs/manager.js";
 import { hasClaudeCli, selectProvider } from "./model/select-provider.js";
@@ -149,7 +150,7 @@ export function registerTools(
     "preview",
     {
       description:
-        "Preview the draft a completed mining job produced. Requires the job to be ready-for-preview. Issues a confirmToken that `write` must echo back — the only way to actually write files. `contested` lists rules that need a human keep/drop call, including low-confidence rules (lowConfidence: true) whose statement is poorly supported by the reviewer quote it cites. `notActionable` lists statements dropped as praise, questions, or advice that names nothing concrete, and `inTargetFile` lists rules dropped because the target file already states them outside prlore's block. `stats.sidecarOnlyCount` rules are past output.maxRules: they are in provenance.json, not in the doc.",
+        "Preview the draft a completed mining job produced. Requires the job to be ready-for-preview. Issues a confirmToken that `write` must echo back — the only way to actually write files. `contested` lists rules that need a human keep/drop call, including low-confidence rules (lowConfidence: true) whose statement is poorly supported by the reviewer quote it cites. `notActionable` lists statements dropped as praise, questions, or advice that names nothing concrete, and `inTargetFile` lists rules dropped because the target file already states them outside prlore's block. `stats.sidecarOnlyCount` rules are past output.maxRules: they are in provenance.json, not in the doc. `checks` lists the regexes `prlore check` will run on diffs once written.",
       inputSchema: { jobId: z.string().optional() },
     },
     async ({ jobId }) => {
@@ -209,6 +210,12 @@ export function registerTools(
           contested,
           notActionable: droppedFor("not-actionable"),
           inTargetFile: droppedFor("in-target-file"),
+          checks: checkedRules(result.provenance).map(({ id, statement, check }) => ({
+            id,
+            statement: sanitize(statement),
+            pattern: stripControls(check.pattern),
+            ...(check.extensions ? { extensions: check.extensions.map((e) => sanitize(e)) } : {}),
+          })),
           ...(lowConfidenceCount > 0
             ? {
                 lowConfidenceNote:

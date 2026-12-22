@@ -9,6 +9,7 @@ import {
   type ReconciledRule,
 } from "../src/reconciler/reconcile.js";
 import type { EvidenceRecord } from "../src/schemas/provenance.js";
+import { renderSchemaHint } from "../src/model/schema-hint.js";
 import type { PatternsModel } from "../src/schemas/patterns-model.js";
 import { buildFixtureRepo } from "./helpers/fixture-repo.js";
 
@@ -48,6 +49,8 @@ interface Proposal {
   proposedVerdict: "corroborated" | "trending-toward" | "unobservable" | "trending-away" | "contradicted-stable";
   probeToken?: string;
   probeExpectation?: "presence-supports" | "presence-contradicts";
+  checkPattern?: string;
+  checkExtensions?: string[];
 }
 interface Draft {
   proposals: Proposal[];
@@ -73,6 +76,71 @@ const emptyPatterns: PatternsModel = {
   migrations: [],
   meta: { languages: [], frameworks: [], tooling: [] },
 };
+
+test("a usable checkPattern is kept on a maintainer's rule; an invalid, overlong, or match-everything one is not, nor any on an outsider's rule", async () => {
+  const patterns = ["msg: ['\"]", "(unclosed", "a".repeat(201), "x*", "esc\u001b[31m", undefined, "outsider"];
+  const { p } = fakeProvider({
+    proposals: patterns.map((checkPattern, clusterId) => ({
+      clusterId,
+      proposedVerdict: "corroborated",
+      ...(checkPattern === undefined ? {} : { checkPattern }),
+      ...(clusterId === 0 ? { checkExtensions: ["ts"] } : {}),
+    })),
+  });
+  const clusters = patterns.map((pattern, i) =>
+    mkCluster(i, `rule number ${i}`, { evidence: [ev({ quote: "rule number", association: pattern === "outsider" ? "CONTRIBUTOR" : "OWNER" })] }));
+
+  const rules = await reconcileClusters(clusters, [], emptyPatterns, {
+    provider: p,
+    git: async () => "",
+    repoPath: "/unused",
+    now: () => 0,
+  });
+
+  expect(rules.map((r) => r.check)).toEqual([{ pattern: "msg: ['\"]", extensions: ["ts"] }, ...Array(6).fill(undefined)]);
+});
+
+test("a null or wrong-typed check costs only that rule its check, the discarded ones are reported, and the model still sees both fields", async () => {
+  const bad = [
+    { checkPattern: null },
+    { checkPattern: 7, checkExtensions: ["ts"] },
+    { checkPattern: "msg", checkExtensions: null },
+    { checkPattern: "msg", checkExtensions: "ts" },
+    { checkPattern: "msg", checkExtensions: ["ts", 1] },
+    { checkPattern: "msg", checkExtensions: [] },
+    { checkPattern: "msg", checkExtensions: ["see the docs"] },
+    { checkPattern: "msg" },
+    { checkPattern: "msg", checkExtensions: ["*.TS", "see the docs"] },
+    { checkPattern: "msg", checkExtensions: ["*"] },
+  ];
+  let hint: string | null = null;
+  const p: ModelProvider = {
+    spentUsd: () => 0,
+    async complete<T>({ schema }: CompleteOptions<T>): Promise<T> {
+      hint = renderSchemaHint(schema);
+      return schema.parse({ proposals: bad.map((b, clusterId) => ({ clusterId, proposedVerdict: "corroborated", ...b })) });
+    },
+  };
+  const warnings: string[] = [];
+
+  const rules = await reconcileClusters(
+    bad.map((_, i) => mkCluster(i, `rule number ${i}`, { evidence: [ev({ quote: "rule number" })] })),
+    [],
+    emptyPatterns,
+    { provider: p, git: async () => "", repoPath: "/unused", now: () => 0, warnings },
+  );
+
+  // Not rule 0 (null: none proposed) and not the usable ones.
+  expect(warnings.map((w) => /^check discarded for rule (\d+):/.exec(w)?.[1])).toEqual(["1", "2", "3", "4", "5", "6"]);
+  expect(rules.every((r) => r.verdict === "corroborated")).toBe(true);
+  expect(rules.map((r) => r.check)).toEqual([
+    ...Array(7).fill(undefined), { pattern: "msg" }, { pattern: "msg", extensions: ["ts"] }, { pattern: "msg" },
+  ]);
+  const item = JSON.parse(hint!.slice(hint!.indexOf("{"))).properties.proposals.items;
+  expect(item.properties.checkPattern).toEqual({ type: "string" });
+  expect(item.properties.checkExtensions).toEqual({ type: "array", items: { type: "string" } });
+  expect(item.required).toEqual(["clusterId", "proposedVerdict"]);
+});
 
 // ---- Behavior 1: MUST-PASS stale demotion (spec §11) --------------------
 
