@@ -232,13 +232,17 @@ test("a maintainer rule the plan model leaves out still gets a free slot in the 
   expect(provenance.rules.every((r) => r.score < 0.5)).toBe(true);
 });
 
-/** Two conflicting rules, each stated in its own PRs; `quote` is what the last one cites. */
-async function runConflict(first: Entry, second: Entry, quote: string) {
+/**
+ * Two conflicting rules, each stated in its own PRs; `quote` is what the last one cites, and
+ * `inventedQuote` a quote for the first one that is in none of them.
+ */
+async function runConflict(first: Entry, second: Entry, quote: string, inventedQuote?: string) {
   const { candidates, prs } = corpus([first, second]);
   const last = prs.at(-1)!;
   // Old, so on score alone the second rule loses.
   last.comments[0] = { ...last.comments[0]!, body: quote, createdAt: "2025-10-01T00:00:00Z" };
   candidates[1]!.evidence[0]!.quote = quote;
+  if (inventedQuote) candidates[0]!.evidence[0]!.quote = inventedQuote;
   const provider: ModelProvider = {
     spentUsd: () => 0,
     async complete<T>({ prompt }: CompleteOptions<T>): Promise<T> {
@@ -314,6 +318,19 @@ test("a contested pair warns about the side whose maintainer quote doesn't suppo
     `conflicting guidance; low confidence: under 20% of the words in "${steered}" appear in the reviewer quote it cites; check the PRs before keeping it`,
   );
   expect(draft).toContain(`- **[low confidence]** ${sanitize(outsiders)}`);
+});
+
+test("a contested pair warns about a side whose quote is in none of its PRs, and that side doesn't lead", async () => {
+  const { contested } = await runConflict(
+    { statement: "Use moment for dates in handlers", by: ["u1"], association: "CONTRIBUTOR" },
+    { statement: "Never use moment in handlers", by: ["ann"] },
+    "Thanks, closing.",
+    "We always use moment for dates in handlers",
+  );
+
+  expect(contested).toHaveLength(1);
+  expect(contested[0]).toMatchObject({ statement: "Never use moment in handlers", lowConfidence: true });
+  expect(contested[0]!.reason).toContain('no quote cited for "Use moment for dates in handlers" was found in its PRs');
 });
 
 test("a contested pair whose quotes support both sides carries no warning", async () => {

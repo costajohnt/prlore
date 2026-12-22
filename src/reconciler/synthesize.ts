@@ -74,11 +74,11 @@ function toRuleRecord(rule: ReconciledRule, nowMs: number): RuleRecord {
 }
 
 // Picks which side's statement leads a merged pair item: one its quotes support before one
-// they don't, then one a maintainer supports, then raw evidence strength. scoreRule can't be used here because corroborationOf("contested")
-// is 0, so both sides would always score 0 and the comparison would be meaningless.
+// they don't, then one a maintainer supports, then raw evidence strength. scoreRule can't be
+// used here because corroborationOf("contested") is 0, so both sides would always score 0.
 function leadStrength(rule: ReconciledRule): number {
   return (
-    (isLowConfidence(rule.statement, rule.evidence) ? 0 : 4) +
+    (sideWarning(rule) ? 0 : 4) +
     (maintainerEvidence(rule).length > 0 ? 2 : 0) +
     authorityOf(rule.evidence) * recurrenceOf(rule.evidence)
   );
@@ -86,6 +86,17 @@ function leadStrength(rule: ReconciledRule): number {
 
 function lowConfidenceReason(words: string): string {
   return `low confidence: under ${LOW_CONFIDENCE_OVERLAP * 100}% of ${words} appear in the reviewer quote it cites; check the PRs before keeping it`;
+}
+
+// isLowConfidence leaves a rule with no verified quote to the score threshold, which a
+// contested pair never reaches, so that case is named here.
+function sideWarning(rule: ReconciledRule): string | undefined {
+  if (!rule.evidence.some((e) => e.verified)) {
+    return `low confidence: no quote cited for "${rule.statement}" was found in its PRs; check them before keeping it`;
+  }
+  return isLowConfidence(rule.statement, rule.evidence)
+    ? lowConfidenceReason(`the words in "${rule.statement}"`)
+    : undefined;
 }
 
 function contestedSide(rule: ReconciledRule): { statement: string; evidence: EvidenceRecord[] } {
@@ -106,13 +117,13 @@ function pairedContestedItem(a: ReconciledRule, b: ReconciledRule): ContestedIte
     b.contestedReason ||
     "contested";
   // The reason names the side, since the CLI prints only the leading statement.
-  const unsupported = [a, b].filter((r) => isLowConfidence(r.statement, r.evidence));
+  const warnings = [a, b].map(sideWarning).filter((w) => w !== undefined);
   return {
     id: `${String(lo.id)}+${String(hi.id)}`,
     statement: leader.statement,
-    reason: [reason, ...unsupported.map((r) => lowConfidenceReason(`the words in "${r.statement}"`))].join("; "),
+    reason: [reason, ...warnings].join("; "),
     sides: [contestedSide(a), contestedSide(b)],
-    ...(unsupported.length > 0 ? { lowConfidence: true as const } : {}),
+    ...(warnings.length > 0 ? { lowConfidence: true as const } : {}),
   };
 }
 
