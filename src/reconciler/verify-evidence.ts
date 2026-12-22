@@ -136,10 +136,19 @@ function contentStems(s: string): Set<string> {
   return out;
 }
 
-/** Share (0..1) of the statement's content words that also appear in the quote. */
+// Words and symbols, one space apart and at both ends, so a match can't start or end inside a word.
+function spacedTokens(s: string): string {
+  const tokens = s.toLowerCase().replace(/`/g, "").match(/[\p{L}\p{N}_']+|[^\s\p{L}\p{N}_']/gu) ?? [];
+  return ` ${tokens.join(" ")} `;
+}
+
+/**
+ * Share (0..1) of the statement's content words that also appear in the quote. A statement
+ * with none ("Never use any", "Use Go") gets 1 if the quote contains it word for word, else 0.
+ */
 export function lexicalOverlap(statement: string, quote: string): number {
   const stems = contentStems(statement);
-  if (stems.size === 0) return 0;
+  if (stems.size === 0) return spacedTokens(quote).includes(spacedTokens(statement.replace(/[.!\s]+$/, ""))) ? 1 : 0;
   const quoteStems = contentStems(quote);
   let shared = 0;
   for (const s of stems) if (quoteStems.has(s)) shared++;

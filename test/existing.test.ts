@@ -230,3 +230,38 @@ test("a maintainer rule the plan model leaves out still gets a free slot in the 
   expect(provenance.rules.map((r) => r.renderedTier)).toEqual(["full", "full"]);
   expect(provenance.rules.every((r) => r.score < 0.5)).toBe(true);
 });
+
+test("a maintainer rule whose quote only points at the code is listed as contested when it loses a conflict, not dropped", async () => {
+  const [winner, loser] = ["Use named exports in page files", "Keep default exports for route modules"];
+  const { candidates, prs } = corpus([{ statement: winner!, by: ["ann"] }, { statement: loser!, by: ["bob"] }]);
+  const quote = "no, Next needs this here";
+  candidates[1]!.evidence[0]!.quote = quote;
+  prs[1]!.comments[0]!.body = quote;
+  const provider: ModelProvider = {
+    spentUsd: () => 0,
+    async complete<T>({ prompt }: CompleteOptions<T>): Promise<T> {
+      if (prompt.startsWith("meta:")) {
+        return { proposals: [0, 1].map((clusterId) => ({ clusterId, proposedVerdict: "corroborated" })) } as T;
+      }
+      if (prompt.startsWith("intent:") || prompt.startsWith("dedupe:")) throw new Error("falls back deterministically");
+      return {
+        groups: [
+          { memberIndexes: [0], canonicalStatement: winner, conflictsWithGroup: 1, generality: "repo-wide" },
+          { memberIndexes: [1], canonicalStatement: loser, generality: "repo-wide" },
+        ],
+      } as T;
+    },
+  };
+
+  const { provenance, contested } = await synthesize(
+    MineConfigSchema.parse({ repo: "acme/widgets", intent: "x" }),
+    { areas: [], patterns: [], migrations: [], meta: { languages: [], frameworks: [], tooling: [] } },
+    candidates,
+    prs,
+    { provider, repoPath: await tmp(), now: () => Date.parse("2026-07-01T00:00:00Z") },
+  );
+
+  expect(provenance.rules.map((r) => r.statement)).toEqual([winner]);
+  expect(contested.map((c) => [c.statement, c.lowConfidence])).toEqual([[loser, true]]);
+  expect(provenance.dropped).toEqual([]);
+});

@@ -123,3 +123,14 @@ test("a rule bound to an unrelated maintainer quote is held as low-confidence, r
   expect(written).not.toContain("Add rule X");
   expect(written).toContain("Update the changelog on every release");
 });
+
+test.each([
+  ["Never use any", "please never use `any`, thanks", 1],
+  ["Use Go.", "Use Go for this", 1],
+  ["Use `??`, not `||`", "use ??, not || here", 1],
+  ["Use Go", "use google for this", 0],
+  ["Never use any", "use any", 0],
+  ["Use `??`, not `||`", "use ||, not ??", 0],
+])("a statement without content words needs a word-for-word quote: %s / %s", (statement, quote, expected) => {
+  expect(lexicalOverlap(statement, quote)).toBe(expected);
+});

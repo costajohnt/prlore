@@ -70,6 +70,16 @@ function buildPrompt(clusters: Cluster[], patterns: PatternsModel): string {
   return [metaLine, ...areaLines, ...patternLines, ...migrationLines, "", untrustedFence()(clusterLines.join("\n"))].join("\n");
 }
 
+// Marks the losing side of a conflict as fading, which usually drops it. A rule whose
+// maintainer quote doesn't support its wording ("no, Next needs this here") is left alone
+// instead: it may be a real rule, and the low-confidence check will list it for a human.
+function demote(rule: ReconciledRule): void {
+  if (rule.verdict === "contested") return;
+  const citesMaintainer = rule.evidence.some((e) => e.verified && HIGH_AUTHORITY.has(e.association));
+  if (citesMaintainer && maintainerEvidence(rule).length === 0) return;
+  rule.verdict = "trending-away";
+}
+
 function hasRecentHighAuthorityEvidence(evidence: EvidenceRecord[], now: number): boolean {
   return evidence.some((e) => {
     if (!e.verified || !HIGH_AUTHORITY.has(e.association)) return false;
@@ -190,8 +200,7 @@ export async function reconcileClusters(
     const trustedA = maintainerEvidence(ruleA);
     const trustedB = maintainerEvidence(ruleB);
     if (trustedA.length > 0 !== trustedB.length > 0) {
-      const loser = trustedA.length > 0 ? ruleB : ruleA;
-      if (loser.verdict !== "contested") loser.verdict = "trending-away";
+      demote(trustedA.length > 0 ? ruleB : ruleA);
       continue;
     }
 
@@ -231,10 +240,8 @@ export async function reconcileClusters(
       ruleB.contestedReason = "conflicting guidance";
       ruleA.contestedWith = ruleB.id;
       ruleB.contestedWith = ruleA.id;
-    } else if (scoreA < scoreB) {
-      ruleA.verdict = "trending-away";
     } else {
-      ruleB.verdict = "trending-away";
+      demote(scoreA < scoreB ? ruleA : ruleB);
     }
   }
 
