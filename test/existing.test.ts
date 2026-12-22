@@ -8,7 +8,7 @@ import { readHumanText, statedIn } from "../src/reconciler/existing.js";
 import { synthesize } from "../src/reconciler/synthesize.js";
 import type { CandidateLearning } from "../src/schemas/candidate-learning.js";
 import { MineConfigSchema } from "../src/schemas/mine-config.js";
-import type { NormalizedPr } from "../src/schemas/normalized-pr.js";
+import type { Association, NormalizedPr } from "../src/schemas/normalized-pr.js";
 
 const tmp = () => mkdtemp(join(tmpdir(), "prlore-existing-"));
 const RULE = "User-facing messages go in messages.properties";
@@ -71,11 +71,18 @@ const failing: ModelProvider = {
   },
 };
 
+interface Entry {
+  statement: string;
+  by: string[];
+  association?: Association; // default OWNER
+  prAuthor?: string; // default: the reviewer
+}
+
 /** One rule per entry; `by[i]` lists the reviewer who stated it in each of its PRs. */
-function corpus(entries: { statement: string; by: string[] }[]): { candidates: CandidateLearning[]; prs: NormalizedPr[] } {
+function corpus(entries: Entry[]): { candidates: CandidateLearning[]; prs: NormalizedPr[] } {
   const updatedAt = "2026-06-15T00:00:00Z";
   const prs: NormalizedPr[] = [];
-  const candidates = entries.map(({ statement, by }): CandidateLearning => ({
+  const candidates = entries.map(({ statement, by, association = "OWNER", prAuthor }): CandidateLearning => ({
     statement,
     category: "process",
     polarity: "prescriptive",
@@ -83,16 +90,17 @@ function corpus(entries: { statement: string; by: string[] }[]): { candidates: C
     evidence: by.map((author) => {
       const number = prs.length + 1;
       prs.push({
-        number, title: `PR ${number}`, body: statement, author, authorAssociation: "OWNER", state: "MERGED",
-        mergedAt: null, updatedAt, labels: [], files: [], threads: [], reviews: [], comments: [],
+        number, title: `PR ${number}`, body: "", author: prAuthor ?? author, authorAssociation: "NONE", state: "MERGED",
+        mergedAt: null, updatedAt, labels: [], files: [], threads: [], reviews: [],
+        comments: [{ author, association, body: statement, createdAt: updatedAt }],
       });
-      return { pr: number, author, association: "OWNER", quote: statement, createdAt: updatedAt };
+      return { pr: number, author, association, quote: statement, createdAt: updatedAt };
     }),
   }));
   return { candidates, prs };
 }
 
-async function run(repoPath: string, entries: { statement: string; by: string[] }[], output: object = {}) {
+async function run(repoPath: string, entries: Entry[], output: object = {}) {
   const { candidates, prs } = corpus(entries);
   return synthesize(
     MineConfigSchema.parse({ repo: "acme/widgets", intent: "help new contributors", output }),
@@ -165,4 +173,29 @@ test("by default the doc holds 40 rules and the rest are only in provenance", as
   expect(draft.split("\n").filter((l) => l.startsWith("- "))).toHaveLength(40);
   expect(provenance.rules).toHaveLength(45);
   expect(provenance.rules.filter((r) => r.renderedTier === "sidecar")).toHaveLength(5);
+});
+
+test.each(["CONTRIBUTOR", "NONE"] as const)("30 PRs of %s comments don't outrank one maintainer comment", async (association) => {
+  const { draft, provenance } = await run(
+    await tmp(),
+    [
+      { statement: OTHER, by: Array.from({ length: 30 }, (_, i) => `outsider${i}`), association },
+      { statement: RULE, by: ["ann"] },
+    ],
+    { maxRules: 1 },
+  );
+
+  expect(provenance.rules[0]!.statement).toBe(RULE);
+  expect(draft).toContain(sanitize(RULE));
+  expect(draft).not.toContain(OTHER);
+});
+
+test("maintainer comments on the user's own PRs count, as in an --author run", async () => {
+  const { provenance } = await run(await tmp(), [
+    { statement: OTHER, by: ["ann"], prAuthor: "me" },
+    { statement: RULE, by: ["ann", "bob", "ann"], prAuthor: "me" },
+    { statement: "Name branches after the ticket", by: ["me", "me", "me"], association: "CONTRIBUTOR", prAuthor: "me" },
+  ]);
+
+  expect(provenance.rules.map((r) => r.statement)).toEqual([RULE, OTHER, "Name branches after the ticket"]);
 });

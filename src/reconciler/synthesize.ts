@@ -191,6 +191,7 @@ export async function synthesize(
   const contested: ContestedItem[] = [];
   const rules: RuleRecord[] = [];
   const dropped: RuleRecord[] = [];
+  const rankById = new Map<string, number>();
   const contestedById = new Map(deduped.filter((r) => r.verdict === "contested").map((r) => [r.id, r]));
   const consumed = new Set<ReconciledRule["id"]>();
   for (const rule of deduped) {
@@ -225,9 +226,12 @@ export async function synthesize(
     else if (alreadyStated(rule.statement)) dropped.push({ ...record, droppedReason: "in-target-file" });
     else if (rule.syntheticScore === undefined && isLowConfidence(rule.statement, rule.evidence)) {
       contested.push(lowConfidenceItem(rule));
-    } else rules.push(record);
+    } else {
+      rules.push(record);
+      rankById.set(record.id, rankOf(rule, now()));
+    }
   }
-  rules.sort((a, b) => rankOf(b) - rankOf(a));
+  rules.sort((a, b) => rankById.get(b.id)! - rankById.get(a.id)!);
 
   // The doc gets the best-ranked output.maxRules rules; the rest stay in the provenance
   // sidecar (issue #29). planDoc only ever sees the slice, so no section can name a rule

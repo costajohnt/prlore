@@ -101,7 +101,7 @@ test("an omitted rule with score >= 0.5 is rescued into a trailing Other convent
 test("line-budget trim keeps estimate <= 400 lines by dropping the lowest-score rules first", async () => {
   const rules: RuleRecord[] = [];
   for (let i = 0; i < 500; i++) {
-    rules.push(mkRule(`r${i}`, i / 500));
+    rules.push(mkRule(`r${i}`, 1 - i / 500));
   }
   const draft: DocPlan = {
     title: "Conventions",
@@ -124,21 +124,17 @@ test("line-budget trim keeps estimate <= 400 lines by dropping the lowest-score 
   expect(Math.min(...survivingScores)).toBeGreaterThan(Math.max(...trimmedScores)); // highest scores kept
 });
 
-test("line-budget trim and the fallback plan go by rank, so a rule many reviewers repeated outlasts one with a higher score", async () => {
-  const rules = Array.from({ length: 450 }, (_, i) => mkRule(`r${i}`, 0.6 + i / 10_000));
-  const repeated = mkRule("repeated", 0.5, {
-    evidence: [1, 2, 3, 4].map((pr) => ev({ pr, author: `reviewer${pr}` })),
+test("line-budget trim goes by the order of the rules it is given, not by score", async () => {
+  const rules = [mkRule("first", 0.2), ...Array.from({ length: 450 }, (_, i) => mkRule(`r${i}`, 0.9))];
+  const { p } = fakeProvider({
+    title: "T", overview: "", perArea: false,
+    sections: [{ heading: "All", ruleIds: rules.map((r) => r.id).reverse() }],
   });
-  const throwing: ModelProvider = {
-    spentUsd: () => 0,
-    async complete<T>(): Promise<T> {
-      throw new Error("model unavailable");
-    },
-  };
 
-  const plan = await planDoc([...rules, repeated], "intent", emptyAreas, throwing);
+  const plan = await planDoc(rules, "intent", emptyAreas, p);
 
-  expect(plan.sections[0]!.ruleIds[0]).toBe("repeated");
+  expect(plan.sections[0]!.ruleIds).toContain("first");
+  expect(plan.sections[0]!.ruleIds).not.toContain("r449");
 });
 
 // ---- Behavior 3b: provider-throw fallback ---------------------------------
@@ -146,7 +142,7 @@ test("line-budget trim and the fallback plan go by rank, so a rule many reviewer
 test("provider throw: planDoc degrades to a deterministic score-desc plan that still respects the line budget", async () => {
   const rules: RuleRecord[] = [];
   for (let i = 0; i < 500; i++) {
-    rules.push(mkRule(`r${i}`, i / 500));
+    rules.push(mkRule(`r${i}`, 1 - i / 500));
   }
   const throwing: ModelProvider = {
     spentUsd: () => 0,

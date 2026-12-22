@@ -376,9 +376,11 @@ script-built fixture git repo.
   size while staying under the line-count check alone.
 - **The doc is short on purpose.** Only the best-ranked `output.maxRules` rules
   (default 40) are written to it. The rest are kept in `provenance.rules` with
-  `renderedTier: "sidecar"`, and the preview says how many there are. Rank is
-  the rule's score, raised by the number of distinct PRs and distinct reviewers
-  that stated it. Set `--max-rules` (CLI) or `output.maxRules` (MCP config) to
+  `renderedTier: "sidecar"`, and the preview says how many there are. Rules a
+  maintainer (owner, member or collaborator) stated, and patterns found in the
+  code, come first, ordered by score and by how many PRs and maintainers stated
+  them. Rules only outsiders stated come after, however often they are repeated,
+  and lose to a maintainer's rule they conflict with. Set `--max-rules` (CLI) or `output.maxRules` (MCP config) to
   change the cutoff; it must be a positive integer. However high it is, the doc
   stops at about 400 lines.
 - **Rules you already wrote down are not repeated.** Before the cut, a rule that

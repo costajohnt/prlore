@@ -1,6 +1,6 @@
 import type { EvidenceRecord, Generality, Verdict } from "../schemas/provenance.js";
 import { MONTH_MS } from "../util/time.js";
-import { HIGH_AUTHORITY } from "./authority.js";
+import { HIGH_AUTHORITY, maintainerEvidence } from "./authority.js";
 
 export const SCORING = {
   authority: { high: 1, contributor: 0.5, driveBy: 0.25 },
@@ -37,18 +37,6 @@ export function authorityOf(evidence: EvidenceRecord[]): number {
 export function recurrenceOf(evidence: EvidenceRecord[]): number {
   const prs = new Set(evidence.filter((e) => e.verified).map((e) => e.pr));
   return Math.min(1, SCORING.recurrenceBase + SCORING.recurrencePerPr * Math.max(0, prs.size - 1));
-}
-
-// Order of the rendered doc and of the maxRules cut (issue #29). recurrenceOf stops
-// counting at 3 PRs and ignores who spoke, so score alone can't tell a rule three
-// maintainers repeated in ten PRs from one said three times by one person. Kept apart from
-// score, which stays 0..1 for the include and contested thresholds. A rule from one PR and
-// one reviewer, or from the code alone, ranks at its plain score.
-export function rankOf(rule: { score: number; evidence: EvidenceRecord[] }): number {
-  const verified = rule.evidence.filter((e) => e.verified);
-  const prs = new Set(verified.map((e) => e.pr)).size;
-  const reviewers = new Set(verified.map((e) => e.author)).size;
-  return rule.score * (1 + Math.log2(Math.max(1, prs) * Math.max(1, reviewers)));
 }
 
 export function recencyOf(evidence: EvidenceRecord[], now: number): number {
@@ -90,7 +78,7 @@ export const RECURRENCE_FLOOR_MIN_PRS = 2;
 // way past the floor.
 export function failsRecurrenceFloor(evidence: EvidenceRecord[]): boolean {
   const distinctPrs = new Set(evidence.filter((e) => e.verified).map((e) => e.pr)).size;
-  const hasMaintainerEvidence = evidence.some((e) => e.verified && HIGH_AUTHORITY.has(e.association));
+  const hasMaintainerEvidence = maintainerEvidence(evidence).length > 0;
   return distinctPrs < RECURRENCE_FLOOR_MIN_PRS && !hasMaintainerEvidence;
 }
 
@@ -125,4 +113,28 @@ export function scoreRule(evidence: EvidenceRecord[], verdict: Verdict, now: num
   return (
     authorityOf(evidence) * recurrenceOf(evidence) * recencyOf(evidence, now) * corroborationOf(verdict) * generalityWeight
   );
+}
+
+// Order of the rendered doc and of the maxRules cut (issue #29), best first. Kept apart
+// from the score, which stays 0..1 for the include and contested thresholds, stops
+// counting at 3 PRs, and lets outsiders raise a rule's recurrence and recency.
+//   - Rules a maintainer stated, and patterns found in the code, come before every rule
+//     only outsiders stated, however often those repeat it.
+//   - Among them only the maintainers' own evidence counts, raised by the number of
+//     distinct PRs and maintainers. A rule from one of each ranks at its plain score.
+export function rankOf(
+  rule: { evidence: EvidenceRecord[]; verdict: Verdict; generality?: Generality; syntheticScore?: number },
+  now: number,
+): number {
+  const trusted = maintainerEvidence(rule.evidence);
+  if (trusted.length === 0) {
+    // An outsider-only score is at most 0.5 (contributor authority), so 1 is above them all.
+    return rule.syntheticScore === undefined
+      ? scoreRule(rule.evidence, rule.verdict, now, rule.generality)
+      : 1 + rule.syntheticScore;
+  }
+  const prs = new Set(trusted.map((e) => e.pr)).size;
+  const maintainers = new Set(trusted.map((e) => e.author)).size;
+  const score = Math.max(rule.syntheticScore ?? 0, scoreRule(trusted, rule.verdict, now, rule.generality));
+  return 1 + score * (1 + Math.log2(prs * maintainers));
 }

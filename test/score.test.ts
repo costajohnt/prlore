@@ -28,14 +28,24 @@ test("recurrence: saturating on distinct verified PRs", () => {
   expect(recurrenceOf([ev({ pr: 1, verified: false }), ev({ pr: 2 })])).toBe(0.5); // unverified doesn't count
 });
 
-test("rank: score raised by distinct verified PRs and reviewers; one PR, no PR, and unverified evidence add nothing", () => {
-  const rank = (evidence: EvidenceRecord[]) => rankOf({ score: 0.5, evidence });
-  expect(rank([])).toBe(0.5);
-  expect(rank([ev({})])).toBe(0.5);
-  expect(rank([ev({}), ev({ pr: 2, author: "b", verified: false })])).toBe(0.5);
-  const threePrs = [ev({ pr: 1 }), ev({ pr: 2 }), ev({ pr: 3 })];
-  expect(rank([...threePrs, ev({ pr: 4 })])).toBeGreaterThan(rank(threePrs));
-  expect(rank([...threePrs, ev({ pr: 3, author: "b" })])).toBeGreaterThan(rank(threePrs));
+test("rank: maintainers' PRs and maintainers raise a rule; outsiders and unverified evidence add nothing to it", () => {
+  const rank = (evidence: EvidenceRecord[]) => rankOf({ evidence, verdict: "corroborated" }, NOW);
+  const one = rank([ev({})]);
+  expect(rank([ev({}), ev({ pr: 2 })])).toBeGreaterThan(one);
+  expect(rank([ev({}), ev({ author: "b" })])).toBeGreaterThan(one);
+  const newer = "2026-06-30T00:00:00Z";
+  expect(rank([ev({}), ev({ pr: 2, author: "b", createdAt: newer, association: "CONTRIBUTOR" })])).toBe(one);
+  expect(rank([ev({}), ev({ pr: 2, author: "b", createdAt: newer, verified: false })])).toBe(one);
+});
+
+test("rank: any maintainer or code-only rule is above the best outsider-only one", () => {
+  const outsiders = Array.from({ length: 50 }, (_, i) =>
+    ev({ pr: i + 1, author: `u${i}`, association: "CONTRIBUTOR", createdAt: "2026-07-01T00:00:00Z" }));
+  const crowd = rankOf({ evidence: outsiders, verdict: "corroborated" }, NOW);
+  const stale = rankOf({ evidence: [ev({ createdAt: "2024-07-01T00:00:00Z" })], verdict: "corroborated", generality: "site-specific" }, NOW);
+  expect(stale).toBeGreaterThan(crowd);
+  expect(rankOf({ evidence: [], verdict: "corroborated", syntheticScore: 0.3 }, NOW)).toBeGreaterThan(crowd);
+  expect(rankOf({ evidence: outsiders, verdict: "corroborated", syntheticScore: 0.3 }, NOW)).toBeGreaterThan(crowd);
 });
 
 test("recency: half-life 12 months on the newest evidence", () => {

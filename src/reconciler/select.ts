@@ -3,7 +3,6 @@ import { BudgetExceededError, type ModelProvider } from "../model/provider.js";
 import type { PatternsModel } from "../schemas/patterns-model.js";
 import type { RuleRecord } from "../schemas/provenance.js";
 import { UNTRUSTED_DATA_RULE, untrustedFence } from "../util/untrusted.js";
-import { rankOf } from "./score.js";
 
 export const DocPlanSchema = z.object({
   title: z.string().min(1),
@@ -52,9 +51,7 @@ function dropUnknownAndDuplicates(sections: DocPlanSection[], knownIds: Set<stri
 }
 
 function rescueOmitted(sections: DocPlanSection[], rules: RuleRecord[], seen: Set<string>): DocPlanSection[] {
-  const rescued = rules
-    .filter((r) => !seen.has(r.id) && r.score >= RESCUE_THRESHOLD)
-    .sort((a, b) => rankOf(b) - rankOf(a));
+  const rescued = rules.filter((r) => !seen.has(r.id) && r.score >= RESCUE_THRESHOLD);
   if (rescued.length === 0) return sections;
 
   const out = sections.map((s) => ({ heading: s.heading, ruleIds: [...s.ruleIds] }));
@@ -71,7 +68,8 @@ function estimateLines(sections: DocPlanSection[]): number {
   return HEADER_LINES + sections.reduce((sum, s) => sum + SECTION_OVERHEAD_LINES + s.ruleIds.length, 0);
 }
 
-function trimToBudget(sections: DocPlanSection[], ruleById: Map<string, RuleRecord>): DocPlanSection[] {
+function trimToBudget(sections: DocPlanSection[], rules: RuleRecord[]): DocPlanSection[] {
+  const position = new Map(rules.map((r, i) => [r.id, i]));
   let current = sections.map((s) => ({ heading: s.heading, ruleIds: [...s.ruleIds] }));
 
   while (estimateLines(current) > LINE_BUDGET) {
@@ -88,11 +86,11 @@ function trimToBudget(sections: DocPlanSection[], ruleById: Map<string, RuleReco
 
     const section = current[largestIndex]!;
     let lowestIndex = -1;
-    let lowestRank = Infinity;
+    let lowestPosition = -1;
     for (let i = 0; i < section.ruleIds.length; i++) {
-      const rank = rankOf(ruleById.get(section.ruleIds[i]!)!);
-      if (rank < lowestRank) {
-        lowestRank = rank;
+      const p = position.get(section.ruleIds[i]!)!;
+      if (p > lowestPosition) {
+        lowestPosition = p;
         lowestIndex = i;
       }
     }
@@ -104,19 +102,18 @@ function trimToBudget(sections: DocPlanSection[], ruleById: Map<string, RuleReco
 }
 
 function enforce(draft: DocPlan, rules: RuleRecord[]): DocPlan {
-  const ruleById = new Map(rules.map((r) => [r.id, r]));
   const knownIds = new Set(rules.map((r) => r.id));
 
   const { sections: deduped, seen } = dropUnknownAndDuplicates(draft.sections, knownIds);
   const rescued = rescueOmitted(deduped, rules, seen);
 
-  return { ...draft, sections: trimToBudget(rescued, ruleById) };
+  return { ...draft, sections: trimToBudget(rescued, rules) };
 }
 
 // Deterministic degradation, mirroring cluster/reconcile: if the model is unavailable at this
 // last step, emit a single best-ranked-first section rather than failing after all the expensive work.
 function fallbackDraft(rules: RuleRecord[]): DocPlan {
-  const ruleIds = [...rules].sort((a, b) => rankOf(b) - rankOf(a)).map((r) => r.id);
+  const ruleIds = rules.map((r) => r.id);
   return {
     title: "Project conventions",
     overview: "",
@@ -125,6 +122,7 @@ function fallbackDraft(rules: RuleRecord[]): DocPlan {
   };
 }
 
+/** `rules` must be best-ranked first: the fallback plan and the line-budget trim go by that order. */
 export async function planDoc(
   rules: RuleRecord[],
   intent: string,

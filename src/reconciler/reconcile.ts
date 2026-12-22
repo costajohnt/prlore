@@ -6,7 +6,7 @@ import { inBatches } from "./batch.js";
 import type { PatternsModel } from "../schemas/patterns-model.js";
 import type { EvidenceRecord, Verdict } from "../schemas/provenance.js";
 import { MONTH_MS } from "../util/time.js";
-import { HIGH_AUTHORITY } from "./authority.js";
+import { HIGH_AUTHORITY, maintainerEvidence } from "./authority.js";
 import type { Cluster } from "./cluster.js";
 import { scoreRule } from "./score.js";
 import { UNTRUSTED_DATA_RULE, untrustedFence } from "../util/untrusted.js";
@@ -184,6 +184,16 @@ export async function reconcileClusters(
     const ruleB = ruleByClusterId.get(b);
     if (!ruleA || !ruleB) continue;
 
+    // Outsiders can't contest or outvote a maintainer: when only one side has maintainer
+    // evidence, the other one loses, however many PRs repeat it.
+    const trustedA = maintainerEvidence(ruleA.evidence);
+    const trustedB = maintainerEvidence(ruleB.evidence);
+    if (trustedA.length > 0 !== trustedB.length > 0) {
+      const loser = trustedA.length > 0 ? ruleB : ruleA;
+      if (loser.verdict !== "contested") loser.verdict = "trending-away";
+      continue;
+    }
+
     // Contested is sticky: a side already contested (3a) must never be silently
     // resolved by the score comparison — corroborationOf(contested)=0 would make
     // it lose every pairing. Instead the conflict drags the other side in too,
@@ -202,8 +212,8 @@ export async function reconcileClusters(
       continue;
     }
 
-    const scoreA = scoreRule(ruleA.evidence, ruleA.verdict, now(), ruleA.generality);
-    const scoreB = scoreRule(ruleB.evidence, ruleB.verdict, now(), ruleB.generality);
+    const scoreA = scoreRule(trustedA.length > 0 ? trustedA : ruleA.evidence, ruleA.verdict, now(), ruleA.generality);
+    const scoreB = scoreRule(trustedB.length > 0 ? trustedB : ruleB.evidence, ruleB.verdict, now(), ruleB.generality);
 
     if (scoreA >= CONTESTED_SCORE_THRESHOLD && scoreB >= CONTESTED_SCORE_THRESHOLD) {
       ruleA.verdict = "contested";

@@ -261,6 +261,30 @@ test("conflict pair: the weakly-evidenced side is demoted to trending-away, the 
   expect(b.contestedReason).toBeUndefined();
 });
 
+test.each([
+  ["fresh", "2026-06-15T00:00:00Z"],
+  ["old", "2025-01-15T00:00:00Z"],
+])("conflict pair: many outsiders can't contest or demote a %s maintainer rule", async (_name, createdAt) => {
+  const maintainer = mkCluster(0, "always do X", { evidence: [ev({ createdAt })] });
+  const crowd = mkCluster(1, "never do X", {
+    evidence: Array.from({ length: 20 }, (_, i) =>
+      ev({ pr: i + 100, author: `u${i}`, association: "CONTRIBUTOR", createdAt: "2026-06-30T00:00:00Z" })),
+  });
+  const { p } = fakeProvider({
+    proposals: [0, 1].map((clusterId) => ({ clusterId, proposedVerdict: "corroborated" as const })),
+  });
+
+  const [a, b] = await reconcileClusters([maintainer, crowd], [[0, 1]], emptyPatterns, {
+    provider: p,
+    git: async () => "",
+    repoPath: "/unused",
+    now: () => Date.parse("2026-07-01T00:00:00Z"),
+  });
+
+  expect(a!.verdict).toBe("corroborated");
+  expect(b!.verdict).toBe("trending-away");
+});
+
 test("conflict pair: a 3a-contested side stays contested and drags the other side to contested too", async () => {
   const repo = await buildFixtureRepo();
   // A: probe says trending-away (oldApi present, falling) + recent OWNER verified

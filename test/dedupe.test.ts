@@ -51,6 +51,18 @@ function fakeProvider(handler: (prompt: string) => unknown | "throw" | "budget")
   return { p, prompts, callCount: () => calls };
 }
 
+test("a merge keeps the maintainer's wording over one more outsiders repeated", async () => {
+  const crowd = [1, 2, 3, 4].map((pr) => ev({ pr, author: `u${pr}`, association: "NONE", quote: `quote ${pr}` }));
+  const { p } = fakeProvider(() => ({ mergeSets: [{ ids: [0, 1] }] }));
+
+  const { rules } = await dedupeAcrossBuckets(
+    [rule(0, "outsiders' wording", { evidence: crowd }), rule(1, "maintainer's wording", { evidence: [ev({ pr: 9 })] })],
+    p,
+  );
+
+  expect(rules.map((r) => r.statement)).toEqual(["maintainer's wording"]);
+});
+
 test("a valid proposed set merges: evidence unioned, absorbed id absent, mergedFrom recorded on the kept record", async () => {
   const a = rule(0, "Gate TTY output behind isatty", { evidence: [ev({ pr: 10, quote: "quote a" })] });
   const b = rule(1, "Don't print ANSI codes off-terminal", { evidence: [ev({ pr: 11, quote: "quote b" })] });

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { BudgetExceededError, OutputTruncatedError, type ModelProvider } from "../model/provider.js";
+import { maintainerEvidence } from "./authority.js";
 import { inBatches } from "./batch.js";
 import type { EvidenceRecord } from "../schemas/provenance.js";
 import type { ReconciledRule } from "./reconcile.js";
@@ -84,8 +85,12 @@ function mergeEvidence(members: ReconciledRule[]): EvidenceRecord[] {
 // needs the merged evidence as an input, so scoring after merge is correct and
 // scoring the pass itself would be circular). Deterministic proxy used instead: most
 // evidence entries, then most distinct PRs, then lowest id.
+// Maintainer evidence goes first, so outsiders can't replace a maintainer's wording by
+// repeating their own version of the rule.
 function pickKeptMember(members: ReconciledRule[]): ReconciledRule {
   return [...members].sort((a, b) => {
+    const byMaintainers = maintainerEvidence(b.evidence).length - maintainerEvidence(a.evidence).length;
+    if (byMaintainers !== 0) return byMaintainers;
     if (b.evidence.length !== a.evidence.length) return b.evidence.length - a.evidence.length;
     const prsA = new Set(a.evidence.map((e) => e.pr)).size;
     const prsB = new Set(b.evidence.map((e) => e.pr)).size;
