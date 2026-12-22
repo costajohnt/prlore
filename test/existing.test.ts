@@ -231,12 +231,18 @@ test("a maintainer rule the plan model leaves out still gets a free slot in the 
   expect(provenance.rules.every((r) => r.score < 0.5)).toBe(true);
 });
 
-test("a maintainer rule whose quote only points at the code is listed as contested when it loses a conflict, not dropped", async () => {
-  const [winner, loser] = ["Use named exports in page files", "Keep default exports for route modules"];
-  const { candidates, prs } = corpus([{ statement: winner!, by: ["ann"] }, { statement: loser!, by: ["bob"] }]);
-  const quote = "no, Next needs this here";
+test.each([
+  ["whose quote only points at the code", "Keep default exports for route modules", "no, Next needs this here", "Use named exports in page files", "OWNER", 1],
+  ["with no content words, quoted exactly, against outsiders", "Never use `any`", "Never use `any`", "Use any freely in handlers", "CONTRIBUTOR", 2],
+] as const)("a maintainer rule %s is listed as contested when it loses a conflict, not dropped", async (_name, rule, quote, opposite, association, count) => {
+  // The maintainer's comment is old, so it scores below the fresh ones on the other side.
+  const { candidates, prs } = corpus([
+    { statement: opposite, by: ["bob", "cat"].slice(0, count), association },
+    { statement: rule, by: ["ann"] },
+  ]);
+  const last = prs.at(-1)!;
+  last.comments[0] = { ...last.comments[0]!, body: quote, createdAt: "2025-10-01T00:00:00Z" };
   candidates[1]!.evidence[0]!.quote = quote;
-  prs[1]!.comments[0]!.body = quote;
   const provider: ModelProvider = {
     spentUsd: () => 0,
     async complete<T>({ prompt }: CompleteOptions<T>): Promise<T> {
@@ -246,8 +252,8 @@ test("a maintainer rule whose quote only points at the code is listed as contest
       if (prompt.startsWith("intent:") || prompt.startsWith("dedupe:")) throw new Error("falls back deterministically");
       return {
         groups: [
-          { memberIndexes: [0], canonicalStatement: winner, conflictsWithGroup: 1, generality: "repo-wide" },
-          { memberIndexes: [1], canonicalStatement: loser, generality: "repo-wide" },
+          { memberIndexes: [0], canonicalStatement: opposite, conflictsWithGroup: 1, generality: "repo-wide" },
+          { memberIndexes: [1], canonicalStatement: rule, generality: "repo-wide" },
         ],
       } as T;
     },
@@ -261,7 +267,13 @@ test("a maintainer rule whose quote only points at the code is listed as contest
     { provider, repoPath: await tmp(), now: () => Date.parse("2026-07-01T00:00:00Z") },
   );
 
-  expect(provenance.rules.map((r) => r.statement)).toEqual([winner]);
-  expect(contested.map((c) => [c.statement, c.lowConfidence])).toEqual([[loser, true]]);
+  expect(provenance.rules.map((r) => r.statement)).toEqual([opposite]);
+  expect(contested.map((c) => [c.statement, c.lowConfidence])).toEqual([[rule, true]]);
   expect(provenance.dropped).toEqual([]);
+});
+
+test("the same rule without code ticks names nothing concrete, so it is listed as not actionable", async () => {
+  const { provenance } = await run(await tmp(), [{ statement: "Never use any", by: ["ann"] }]);
+
+  expect(provenance.dropped.map((r) => [r.statement, r.droppedReason])).toEqual([["Never use any", "not-actionable"]]);
 });

@@ -6,7 +6,7 @@ import { expect, test } from "vitest";
 import type { CompleteOptions, ModelProvider } from "../src/model/provider.js";
 import { finalizeDraft } from "../src/emitter/finalize.js";
 import { synthesize } from "../src/reconciler/synthesize.js";
-import { isLowConfidence, lexicalOverlap, LOW_CONFIDENCE_OVERLAP } from "../src/reconciler/verify-evidence.js";
+import { isLowConfidence, lexicalOverlap, LOW_CONFIDENCE_OVERLAP, maintainerEvidence } from "../src/reconciler/verify-evidence.js";
 import type { CandidateLearning } from "../src/schemas/candidate-learning.js";
 import { MineConfigSchema } from "../src/schemas/mine-config.js";
 import type { NormalizedPr } from "../src/schemas/normalized-pr.js";
@@ -124,16 +124,8 @@ test("a rule bound to an unrelated maintainer quote is held as low-confidence, r
   expect(written).toContain("Update the changelog on every release");
 });
 
-test.each([
-  ["Never use any", "Never use any.", 1],
-  ["Never use any", "Thanks for this. Never use `any`! It hides bugs.", 1],
-  ["Use Go.", "One more thing\nuse Go", 1],
-  ["Use `??`, not `||`", "Use ??, not ||", 1],
-  ["Use any", "please never use any", 0],
-  ["Use Go", "don't use Go here", 0],
-  ["Use Go", "use Go?", 0],
-  ["Use Go", "use google", 0],
-  ["Use `??`, not `||`", "use ||, not ??", 0],
-])("a statement without content words needs a quoted sentence that equals it: %s / %s", (statement, quote, expected) => {
-  expect(lexicalOverlap(statement, quote)).toBe(expected);
+test("a statement without content words is never maintainer-backed, whatever the quote", () => {
+  const evidence = [{ pr: 1, author: "ann", association: "OWNER" as const, quote: "never use any", createdAt: "2026-06-01T00:00:00Z", verified: true }];
+  expect(maintainerEvidence({ statement: "Use any", evidence })).toEqual([]);
+  expect(isLowConfidence("Use any", evidence)).toBe(true);
 });

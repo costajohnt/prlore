@@ -136,19 +136,14 @@ function contentStems(s: string): Set<string> {
   return out;
 }
 
-const normalizeSentence = (s: string): string => normalize(s.replace(/`/g, "")).replace(/[.!\s]+$/, "");
-
 /**
- * Share (0..1) of the statement's content words that also appear in the quote. A statement
- * with none ("Never use any", "Use Go") gets 1 if a whole sentence of the quote is the
- * statement, else 0: a part of one can say the opposite ("please never use any" / "Use any").
+ * Share (0..1) of the statement's content words that also appear in the quote. 0 for a
+ * statement with none ("Never use any"): the model picks the quote and can cut it short, so
+ * matching the text wouldn't prove anything. Such rules are held for a human to confirm.
  */
 export function lexicalOverlap(statement: string, quote: string): number {
   const stems = contentStems(statement);
-  if (stems.size === 0) {
-    const sentences = quote.split(/(?<=[.!?])\s+|\n+/).map(normalizeSentence);
-    return sentences.includes(normalizeSentence(statement)) ? 1 : 0;
-  }
+  if (stems.size === 0) return 0;
   const quoteStems = contentStems(quote);
   let shared = 0;
   for (const s of stems) if (quoteStems.has(s)) shared++;

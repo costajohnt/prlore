@@ -303,25 +303,6 @@ test("conflict pair: a rule that cites an unrelated maintainer quote can't conte
   expect(b!.verdict).toBe("corroborated"); // left for the low-confidence check to hold back
 });
 
-test("conflict pair: a maintainer rule with no content words beats two outsiders stating the opposite", async () => {
-  const real = mkCluster(0, "Never use any", { evidence: [ev({ quote: "Never use `any`!", createdAt: "2025-01-15T00:00:00Z" })] });
-  const crowd = mkCluster(1, "Use any freely", {
-    evidence: [2, 3].map((pr) => ev({ pr, author: `u${pr}`, association: "CONTRIBUTOR", quote: "use any freely" })),
-  });
-  const { p } = fakeProvider({
-    proposals: [0, 1].map((clusterId) => ({ clusterId, proposedVerdict: "corroborated" as const })),
-  });
-
-  const [a, b] = await reconcileClusters([real, crowd], [[0, 1]], emptyPatterns, {
-    provider: p,
-    git: async () => "",
-    repoPath: "/unused",
-    now: () => Date.parse("2026-07-01T00:00:00Z"),
-  });
-
-  expect([a!.verdict, b!.verdict]).toEqual(["corroborated", "trending-away"]);
-});
-
 test("conflict pair: a 3a-contested side stays contested and drags the other side to contested too", async () => {
   const repo = await buildFixtureRepo();
   // A: probe says trending-away (oldApi present, falling) + recent OWNER verified
