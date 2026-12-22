@@ -332,7 +332,8 @@ script-built fixture git repo.
   in the preview, `low-confidence:` on CLI stderr, `lowConfidence: true` in the
   MCP `preview`) instead of being written. This catches a rule the model
   attached to an unrelated maintainer comment, for example because PR text
-  steered the extraction. A kept one is written with a `[low confidence]`
+  steered the extraction. When one side of a conflict is such a rule, the item
+  gets the same mark and its reason names that side. A kept one is written with a `[low confidence]`
   marker. Over MCP, `write` keeps one only when its id is listed with
   `action: "keep"`, and echoes every kept one back as `keptLowConfidence`.
 - **Rendered text can't carry markdown structure, links, or HTML.** In rule

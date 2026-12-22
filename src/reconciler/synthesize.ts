@@ -73,11 +73,19 @@ function toRuleRecord(rule: ReconciledRule, nowMs: number): RuleRecord {
   };
 }
 
-// Evidence-strength tie-break used ONLY to pick which side's statement leads a
-// merged pair item: scoreRule can't be used here because corroborationOf("contested")
+// Picks which side's statement leads a merged pair item: one its quotes support before one
+// they don't, then one a maintainer supports, then raw evidence strength. scoreRule can't be used here because corroborationOf("contested")
 // is 0, so both sides would always score 0 and the comparison would be meaningless.
-function evidenceStrength(rule: ReconciledRule): number {
-  return authorityOf(rule.evidence) * recurrenceOf(rule.evidence);
+function leadStrength(rule: ReconciledRule): number {
+  return (
+    (isLowConfidence(rule.statement, rule.evidence) ? 0 : 4) +
+    (maintainerEvidence(rule).length > 0 ? 2 : 0) +
+    authorityOf(rule.evidence) * recurrenceOf(rule.evidence)
+  );
+}
+
+function lowConfidenceReason(words: string): string {
+  return `low confidence: under ${LOW_CONFIDENCE_OVERLAP * 100}% of ${words} appear in the reviewer quote it cites; check the PRs before keeping it`;
 }
 
 function contestedSide(rule: ReconciledRule): { statement: string; evidence: EvidenceRecord[] } {
@@ -88,7 +96,7 @@ function contestedSide(rule: ReconciledRule): { statement: string; evidence: Evi
 // id = the two rule ids joined "+", lower first, for a deterministic stable key.
 function pairedContestedItem(a: ReconciledRule, b: ReconciledRule): ContestedItem {
   const [lo, hi] = a.id < b.id ? [a, b] : [b, a];
-  const leader = evidenceStrength(a) >= evidenceStrength(b) ? a : b;
+  const leader = leadStrength(a) >= leadStrength(b) ? a : b;
   // Prefer whichever side carries a specific reason (e.g. a 3a-origin "recent
   // maintainer guidance..." reason) over the generic 3b "conflicting guidance".
   const reason =
@@ -97,11 +105,14 @@ function pairedContestedItem(a: ReconciledRule, b: ReconciledRule): ContestedIte
     a.contestedReason ||
     b.contestedReason ||
     "contested";
+  // The reason names the side, since the CLI prints only the leading statement.
+  const unsupported = [a, b].filter((r) => isLowConfidence(r.statement, r.evidence));
   return {
     id: `${String(lo.id)}+${String(hi.id)}`,
     statement: leader.statement,
-    reason,
+    reason: [reason, ...unsupported.map((r) => lowConfidenceReason(`the words in "${r.statement}"`))].join("; "),
     sides: [contestedSide(a), contestedSide(b)],
+    ...(unsupported.length > 0 ? { lowConfidence: true as const } : {}),
   };
 }
 
@@ -129,7 +140,7 @@ function lowConfidenceItem(rule: ReconciledRule): ContestedItem {
   return {
     id: String(rule.id),
     statement: rule.statement,
-    reason: `low confidence: under ${LOW_CONFIDENCE_OVERLAP * 100}% of its words appear in the reviewer quote it cites; check the PRs before keeping it`,
+    reason: lowConfidenceReason("its words"),
     sides: [contestedSide(rule)],
     lowConfidence: true,
   };

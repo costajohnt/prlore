@@ -780,6 +780,22 @@ test("the preview says how many rules are only in the sidecar", async () => {
   expect(err()).toContain("1 of those rules are not in the doc, only in .prlore/provenance.json");
 });
 
+test("a contested pair with an unsupported side is marked low-confidence on stderr, with the reason", async () => {
+  const pair = mkContested({ id: "1+2", reason: 'conflicting guidance; low confidence: see "Use spaces"', lowConfidence: true });
+  const { stdout, stderr, err } = streams();
+
+  await runMineCli(baseArgv("octo/repo", await tmpRepo(), ["--dry-run"]), {
+    makeDeps,
+    manager: new ScriptedJobManager([readyStatus()], { draft: mkDraft([]), provenance: mkProvenance([mkRule()], [pair]), contested: [pair] }),
+    stdout,
+    stderr,
+    confirm: async () => false,
+    pollIntervalMs: 0,
+  });
+
+  expect(err()).toContain('low-confidence: Use tabs, not spaces \u2014 conflicting guidance; low confidence: see "Use spaces"');
+});
+
 test("contested lines on stderr have terminal control and bidi characters stripped", async () => {
   const repoPath = await tmpRepo();
   const item = mkContested({ id: "z", statement: "a\u001b]8;;https://example.invalid\u0007b\u202ec", reason: "r\u001b[31m" });

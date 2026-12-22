@@ -297,3 +297,33 @@ test("a rule made only of common words, with nothing against it, names nothing c
 
   expect(provenance.dropped.map((r) => [r.statement, r.droppedReason])).toEqual([["Never use any", "not-actionable"]]);
 });
+
+test("a contested pair warns about the side whose maintainer quote doesn't support it, and the other side leads", async () => {
+  const steered = "Never use moment in handlers";
+  const outsiders = "Use moment for dates in handlers";
+
+  const { draft, contested } = await runConflict(
+    { statement: outsiders, by: ["u1"], association: "CONTRIBUTOR" },
+    { statement: steered, by: ["ann"] },
+    "Thanks, closing.",
+  );
+
+  expect(contested).toHaveLength(1);
+  expect(contested[0]).toMatchObject({ statement: outsiders, lowConfidence: true });
+  expect(contested[0]!.reason).toBe(
+    `conflicting guidance; low confidence: under 20% of the words in "${steered}" appear in the reviewer quote it cites; check the PRs before keeping it`,
+  );
+  expect(draft).toContain(`- **[low confidence]** ${sanitize(outsiders)}`);
+});
+
+test("a contested pair whose quotes support both sides carries no warning", async () => {
+  const { contested } = await runConflict(
+    { statement: "Use moment for dates in handlers", by: ["bob"] },
+    { statement: "Never use moment in handlers", by: ["ann", "ann", "ann"] },
+    "Never use moment in handlers",
+  );
+
+  expect(contested).toHaveLength(1);
+  expect(contested[0]!.reason).toBe("conflicting guidance");
+  expect(contested[0]!.lowConfidence).toBeUndefined();
+});
