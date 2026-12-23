@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.7.0](https://github.com/costajohnt/prlore/compare/v0.6.2...v0.7.0) (2026-12-22)
+
+
+### Features
+
+* add prlore check, which runs mined rules' regexes on a diff ([#35](https://github.com/costajohnt/prlore/issues/35)) ([1028d7f](https://github.com/costajohnt/prlore/commit/1028d7f67eac8c2d59d980b9e46dab088a4da0ee))
+* drop statements that are not actionable and list them in the preview ([#31](https://github.com/costajohnt/prlore/issues/31)) ([0fe037d](https://github.com/costajohnt/prlore/commit/0fe037dd60511754fab501c95443a357983af17d)), closes [#29](https://github.com/costajohnt/prlore/issues/29)
+* keep the mined doc short, ranked, and free of rules already in the target file ([#34](https://github.com/costajohnt/prlore/issues/34)) ([7c6368f](https://github.com/costajohnt/prlore/commit/7c6368fca530b53faaff77c285aa65d417fbbc28))
+* write the mined doc to a file the user picks ([#30](https://github.com/costajohnt/prlore/issues/30)) ([26c2fd0](https://github.com/costajohnt/prlore/commit/26c2fd0a04f52bae86363ccf99d5497296015719)), closes [#29](https://github.com/costajohnt/prlore/issues/29)
+
+
+### Bug Fixes
+
+* **deps:** clear the audit advisories that fail CI ([#32](https://github.com/costajohnt/prlore/issues/32)) ([03a18c7](https://github.com/costajohnt/prlore/commit/03a18c77450622ac5795d4dba0c28d4c34891f1a))
+
 ## [0.6.2](https://github.com/costajohnt/prlore/compare/v0.6.1...v0.6.2) (2026-11-08)
 
 
